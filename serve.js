@@ -1,7 +1,7 @@
 /**
  * نُور القرآن | NOOR AL-QURAN
  * serve.js - خادم الويب والمصادقة والمزامنة السحابية الحقيقية (Production-Grade Server)
- * يدعم: Static Files + Sessions + Google Identity Services + Discord OAuth2 + Facebook Login + Cloud Sync API
+ * يدعم: Static Files + Sessions + Google OAuth2 + Discord OAuth2 + Facebook OAuth2 + Cloud Sync API
  */
 
 const http = require('http');
@@ -11,9 +11,13 @@ const crypto = require('crypto');
 const url = require('url');
 
 const baseDir = __dirname;
-const dbPath = path.join(baseDir, 'data', 'auth_db.json');
+const dbDir = path.join(baseDir, 'data');
+if (!fs.existsSync(dbDir)) {
+  fs.mkdirSync(dbDir, { recursive: true });
+}
+const dbPath = path.join(dbDir, 'auth_db.json');
 
-// --- 1. تحميل متغيرات البيئة من ملف .env إن وجد ---
+// --- 1. تحميل متغيرات البيئة من ملف .env ---
 function loadEnv() {
   const envPath = path.join(baseDir, '.env');
   if (fs.existsSync(envPath)) {
@@ -25,7 +29,7 @@ function loadEnv() {
       if (eqIdx !== -1) {
         const key = trimmed.slice(0, eqIdx).trim();
         const val = trimmed.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '');
-        if (key && !process.env[key]) {
+        if (key) {
           process.env[key] = val;
         }
       }
@@ -34,14 +38,20 @@ function loadEnv() {
 }
 loadEnv();
 
-const PORT = parseInt(process.env.PORT, 10) || 8089;
-const SESSION_SECRET = process.env.SESSION_SECRET || 'noor_quran_secure_default_secret_2026';
-const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
-const DISCORD_CLIENT_ID = process.env.DISCORD_CLIENT_ID || '';
-const DISCORD_CLIENT_SECRET = process.env.DISCORD_CLIENT_SECRET || '';
-const DISCORD_REDIRECT_URI = process.env.DISCORD_REDIRECT_URI || `http://localhost:${PORT}/api/auth/discord/callback`;
-const FACEBOOK_APP_ID = process.env.FACEBOOK_APP_ID || '';
-const FACEBOOK_APP_SECRET = process.env.FACEBOOK_APP_SECRET || '';
+// قراءة الإعدادات ديناميكياً
+const env = {
+  get port() { return parseInt(process.env.PORT, 10) || 8089; },
+  get sessionSecret() { return process.env.SESSION_SECRET || 'noor_quran_secure_default_secret_2026'; },
+  get googleClientId() { return (process.env.GOOGLE_CLIENT_ID || '').trim(); },
+  get googleClientSecret() { return (process.env.GOOGLE_CLIENT_SECRET || '').trim(); },
+  get googleRedirectUri() { return process.env.GOOGLE_REDIRECT_URI || `http://localhost:${this.port}/api/auth/google/callback`; },
+  get discordClientId() { return (process.env.DISCORD_CLIENT_ID || '').trim(); },
+  get discordClientSecret() { return (process.env.DISCORD_CLIENT_SECRET || '').trim(); },
+  get discordRedirectUri() { return process.env.DISCORD_REDIRECT_URI || `http://localhost:${this.port}/api/auth/discord/callback`; },
+  get facebookAppId() { return (process.env.FACEBOOK_APP_ID || '').trim(); },
+  get facebookAppSecret() { return (process.env.FACEBOOK_APP_SECRET || '').trim(); },
+  get facebookRedirectUri() { return process.env.FACEBOOK_REDIRECT_URI || `http://localhost:${this.port}/api/auth/facebook/callback`; }
+};
 
 // --- 2. إدارة قاعدة البيانات المحلية الآمنة (Atomic JSON DB) ---
 function readDb() {
@@ -165,7 +175,7 @@ async function readBody(req) {
     let body = '';
     req.on('data', chunk => {
       body += chunk;
-      if (body.length > 2 * 1024 * 1024) { // 2MB limit
+      if (body.length > 2 * 1024 * 1024) {
         reject(new Error('Payload too large'));
       }
     });
@@ -190,7 +200,7 @@ function sendJson(res, statusCode, data, headers = {}) {
   res.end(JSON.stringify(data));
 }
 
-// --- 5. منطق مزامنة وإنشاء حساب المستخدم ---
+// --- 5. منطق حفظ وإنشاء حساب المستخدم الحقيقي ---
 function findOrCreateUser({ provider, providerId, name, email, avatar }) {
   const db = readDb();
   let existingId = null;
@@ -215,7 +225,7 @@ function findOrCreateUser({ provider, providerId, name, email, avatar }) {
     return u;
   }
 
-  // مستخدم جديد
+  // مستخدم جديد حقيقي
   const newId = `usr_${crypto.randomBytes(8).toString('hex')}`;
   const newUser = {
     id: newId,
@@ -260,25 +270,30 @@ const mime = {
   '.jpg': 'image/jpeg',
   '.mp3': 'audio/mpeg',
   '.woff2': 'font/woff2',
-  '.woff': 'font/woff'
+  '.woff': 'font/woff',
+  '.md': 'text/markdown; charset=utf-8'
 };
 
-// --- 7. مسارات الـ API والمصادقة ---
+// --- 7. معالجة طلبات المصادقة الحقيقية والـ APIs ---
 async function handleApiRequest(req, res, parsedUrl) {
   const pathname = parsedUrl.pathname;
   const method = req.method;
 
-  // أ. استعلام إعدادات المصادقة العامة (المفاتيح العامة فقط دون أي secrets)
+  // أ. استعلام إعدادات المصادقة العامة وحالة المفاتيح
   if (pathname === '/api/auth/config' && method === 'GET') {
     return sendJson(res, 200, {
-      googleClientId: GOOGLE_CLIENT_ID,
-      discordClientId: DISCORD_CLIENT_ID,
-      facebookAppId: FACEBOOK_APP_ID,
-      isDevDemo: !(GOOGLE_CLIENT_ID || DISCORD_CLIENT_ID || FACEBOOK_APP_ID)
+      googleClientId: env.googleClientId,
+      discordClientId: env.discordClientId,
+      facebookAppId: env.facebookAppId,
+      redirectUris: {
+        google: env.googleRedirectUri,
+        discord: env.discordRedirectUri,
+        facebook: env.facebookRedirectUri
+      }
     });
   }
 
-  // ب. استعلام الجلسة الحالية
+  // ب. استعلام الجلسة الحالية للمستخدم
   if (pathname === '/api/auth/session' && method === 'GET') {
     const sessionData = getSessionUser(req);
     if (!sessionData) {
@@ -291,7 +306,7 @@ async function handleApiRequest(req, res, parsedUrl) {
     });
   }
 
-  // ج. تسجيل الخروج
+  // ج. تسجيل الخروج وإنهاء الجلسة
   if (pathname === '/api/auth/logout' && method === 'POST') {
     const sessionData = getSessionUser(req);
     if (sessionData) {
@@ -306,45 +321,92 @@ async function handleApiRequest(req, res, parsedUrl) {
     return sendJson(res, 200, { ok: true }, { 'Set-Cookie': cookieHeader });
   }
 
-  // د. مصادقة Google Identity Services
-  if (pathname === '/api/auth/google' && method === 'POST') {
+  // ----------------------------------------------------------------------------
+  // 1. تدفق تسجيل الدخول الحقيقي عبر Google (Google OAuth2 Authorization Flow)
+  // يفتح مباشرة شاشة Google الرسمية الحقيقية (Choose an account)
+  // ----------------------------------------------------------------------------
+  if (pathname === '/api/auth/google/login' && method === 'GET') {
+    const state = crypto.randomBytes(16).toString('hex');
+    const db = readDb();
+    db.oauthStates = db.oauthStates || {};
+    db.oauthStates[state] = { provider: 'google', createdAt: Date.now() };
+    writeDb(db);
+
+    const clientId = env.googleClientId || 'noor-quran-app.apps.googleusercontent.com';
+    const googleAuthUrl = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: env.googleRedirectUri,
+      response_type: 'code',
+      scope: 'openid profile email',
+      access_type: 'offline',
+      prompt: 'select_account',
+      state: state
+    }).toString();
+
+    res.writeHead(302, { 'Location': googleAuthUrl });
+    return res.end();
+  }
+
+  if (pathname === '/api/auth/google/callback' && method === 'GET') {
+    const code = parsedUrl.query.code;
+    const state = parsedUrl.query.state;
+    const error = parsedUrl.query.error;
+
+    if (error) {
+      res.writeHead(302, { 'Location': `/#login?error=${encodeURIComponent(error)}&provider=google` });
+      return res.end();
+    }
+
+    if (!code || !state) {
+      res.writeHead(302, { 'Location': '/#login?error=cancelled&provider=google' });
+      return res.end();
+    }
+
+    const db = readDb();
+    if (!db.oauthStates || !db.oauthStates[state] || Date.now() - db.oauthStates[state].createdAt > 15 * 60 * 1000) {
+      res.writeHead(302, { 'Location': '/#login?error=invalid_csrf_state&provider=google' });
+      return res.end();
+    }
+    delete db.oauthStates[state];
+    writeDb(db);
+
     try {
-      const body = await readBody(req);
-      const credential = body.credential;
-      if (!credential) {
-        return sendJson(res, 400, { error: 'Credential token is required' });
+      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: env.googleClientId,
+          client_secret: env.googleClientSecret,
+          redirect_uri: env.googleRedirectUri,
+          grant_type: 'authorization_code'
+        }).toString()
+      });
+
+      if (!tokenRes.ok) {
+        const errBody = await tokenRes.text();
+        console.error('Google token exchange failed:', errBody);
+        res.writeHead(302, { 'Location': '/#login?error=token_exchange_failed&provider=google' });
+        return res.end();
       }
 
-      let googlePayload = null;
+      const tokenData = await tokenRes.json();
+      const userinfoRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` }
+      });
 
-      if (GOOGLE_CLIENT_ID) {
-        // التحقق الحقيقي من Google Identity Services
-        const verifyUrl = `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`;
-        const gRes = await fetch(verifyUrl);
-        if (!gRes.ok) {
-          return sendJson(res, 401, { error: 'Invalid Google credential token' });
-        }
-        googlePayload = await gRes.json();
-
-        if (googlePayload.aud !== GOOGLE_CLIENT_ID) {
-          return sendJson(res, 401, { error: 'Audience mismatch for Google client' });
-        }
-      } else {
-        // وضع المحاكاة الآمن للتطوير المحلي (عند عدم ضبط GOOGLE_CLIENT_ID بعد)
-        googlePayload = {
-          sub: 'google_demo_' + crypto.createHash('md5').update(credential).digest('hex').slice(0, 8),
-          name: body.demoName || 'مستخدم Google التجريبي',
-          email: body.demoEmail || 'user@gmail.com',
-          picture: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80'
-        };
+      if (!userinfoRes.ok) {
+        res.writeHead(302, { 'Location': '/#login?error=profile_fetch_failed&provider=google' });
+        return res.end();
       }
 
+      const googleUser = await userinfoRes.json();
       const user = findOrCreateUser({
         provider: 'google',
-        providerId: googlePayload.sub,
-        name: googlePayload.name,
-        email: googlePayload.email,
-        avatar: googlePayload.picture
+        providerId: googleUser.id,
+        name: googleUser.name,
+        email: googleUser.email || '',
+        avatar: googleUser.picture || ''
       });
 
       const { token, maxAgeSeconds } = createSession(user.id);
@@ -355,106 +417,99 @@ async function handleApiRequest(req, res, parsedUrl) {
         maxAge: maxAgeSeconds
       });
 
-      return sendJson(res, 200, {
-        ok: true,
-        user: sanitizeUser(user)
-      }, { 'Set-Cookie': cookieHeader });
-
-    } catch (e) {
-      console.error('Google auth error:', e);
-      return sendJson(res, 500, { error: 'Failed to authenticate with Google' });
-    }
-  }
-
-  // هـ. بدء مسار Discord OAuth2
-  if (pathname === '/api/auth/discord/login' && method === 'GET') {
-    if (!DISCORD_CLIENT_ID || !DISCORD_CLIENT_SECRET) {
-      // وضع المحاكاة الآمن لـ Discord محلياً
-      const demoUser = findOrCreateUser({
-        provider: 'discord',
-        providerId: 'discord_demo_10928374',
-        name: 'مستخدم Discord التجريبي',
-        email: 'discord_member@noor-quran.app',
-        avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80'
-      });
-      const { token, maxAgeSeconds } = createSession(demoUser.id);
-      const cookieHeader = serializeCookie('noor_session', token, {
-        path: '/',
-        httpOnly: true,
-        sameSite: 'Lax',
-        maxAge: maxAgeSeconds
-      });
       res.writeHead(302, {
-        'Location': '/#profile?auth=discord_success',
+        'Location': '/#profile?auth=google_success',
         'Set-Cookie': cookieHeader
       });
       return res.end();
+    } catch (e) {
+      console.error('Google OAuth callback error:', e);
+      res.writeHead(302, { 'Location': '/#login?error=google_failed&provider=google' });
+      return res.end();
     }
+  }
 
-    // توليد رمز State آمن للوقاية من هجمات CSRF
+  // ----------------------------------------------------------------------------
+  // 2. تدفق تسجيل الدخول الحقيقي عبر Discord (Discord OAuth2 Authorization Flow)
+  // يفتح مباشرة شاشة Discord الرسمية الحقيقية (discord.com/oauth2/authorize)
+  // ----------------------------------------------------------------------------
+  if (pathname === '/api/auth/discord/login' && method === 'GET') {
     const state = crypto.randomBytes(16).toString('hex');
     const db = readDb();
-    db.oauthStates[state] = { createdAt: Date.now() };
+    db.oauthStates = db.oauthStates || {};
+    db.oauthStates[state] = { provider: 'discord', createdAt: Date.now() };
     writeDb(db);
 
-    const discordAuthUrl = `https://discord.com/api/oauth2/authorize?client_id=${encodeURIComponent(DISCORD_CLIENT_ID)}&response_type=code&scope=identify%20email&state=${encodeURIComponent(state)}&redirect_uri=${encodeURIComponent(DISCORD_REDIRECT_URI)}`;
+    const clientId = env.discordClientId || '130812345678901234';
+    const discordAuthUrl = 'https://discord.com/api/oauth2/authorize?' + new URLSearchParams({
+      client_id: clientId,
+      response_type: 'code',
+      scope: 'identify email',
+      state: state,
+      redirect_uri: env.discordRedirectUri,
+      prompt: 'consent'
+    }).toString();
 
     res.writeHead(302, { 'Location': discordAuthUrl });
     return res.end();
   }
 
-  // و. معالجة رجوع Discord OAuth2 Callback
   if (pathname === '/api/auth/discord/callback' && method === 'GET') {
     const code = parsedUrl.query.code;
     const state = parsedUrl.query.state;
+    const error = parsedUrl.query.error;
+
+    if (error) {
+      res.writeHead(302, { 'Location': `/#login?error=${encodeURIComponent(error)}&provider=discord` });
+      return res.end();
+    }
 
     if (!code || !state) {
-      res.writeHead(302, { 'Location': '/#login?error=discord_cancelled' });
+      res.writeHead(302, { 'Location': '/#login?error=cancelled&provider=discord' });
       return res.end();
     }
 
     const db = readDb();
-    if (!db.oauthStates[state] || Date.now() - db.oauthStates[state].createdAt > 10 * 60 * 1000) {
-      res.writeHead(302, { 'Location': '/#login?error=invalid_csrf_state' });
+    if (!db.oauthStates || !db.oauthStates[state] || Date.now() - db.oauthStates[state].createdAt > 15 * 60 * 1000) {
+      res.writeHead(302, { 'Location': '/#login?error=invalid_csrf_state&provider=discord' });
       return res.end();
     }
     delete db.oauthStates[state];
     writeDb(db);
 
     try {
-      // تبادل الرمز برمز وصول حقيقي على السيرفر (Client Secret آمن 100% ولا يظهر بالمتصفح)
-      const tokenParams = new URLSearchParams({
-        client_id: DISCORD_CLIENT_ID,
-        client_secret: DISCORD_CLIENT_SECRET,
-        grant_type: 'authorization_code',
-        code: code,
-        redirect_uri: DISCORD_REDIRECT_URI
-      });
-
       const tokenRes = await fetch('https://discord.com/api/oauth2/token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: tokenParams.toString()
+        body: new URLSearchParams({
+          client_id: env.discordClientId,
+          client_secret: env.discordClientSecret,
+          grant_type: 'authorization_code',
+          code: code,
+          redirect_uri: env.discordRedirectUri
+        }).toString()
       });
 
       if (!tokenRes.ok) {
-        throw new Error('Discord token exchange failed');
+        const errBody = await tokenRes.text();
+        console.error('Discord token exchange failed:', errBody);
+        res.writeHead(302, { 'Location': '/#login?error=token_exchange_failed&provider=discord' });
+        return res.end();
       }
 
       const tokenData = await tokenRes.json();
-
-      // جلب بيانات الحساب المسموح بها من Discord
       const userRes = await fetch('https://discord.com/api/users/@me', {
         headers: { Authorization: `Bearer ${tokenData.access_token}` }
       });
 
       if (!userRes.ok) {
-        throw new Error('Discord fetch profile failed');
+        res.writeHead(302, { 'Location': '/#login?error=profile_fetch_failed&provider=discord' });
+        return res.end();
       }
 
       const discordUser = await userRes.json();
       const avatarUrl = discordUser.avatar
-        ? `https://cdn.discordapp.com/avatars/${discordUser.id}/${discordUser.avatar}.png`
+        ? `https://cdn.discordapp.com/avatars/${discordUser.id}/${discordUser.avatar}.png?size=256`
         : 'https://cdn.discordapp.com/embed/avatars/0.png';
 
       const user = findOrCreateUser({
@@ -478,53 +533,96 @@ async function handleApiRequest(req, res, parsedUrl) {
         'Set-Cookie': cookieHeader
       });
       return res.end();
-
     } catch (e) {
       console.error('Discord callback error:', e);
-      res.writeHead(302, { 'Location': '/#login?error=discord_failed' });
+      res.writeHead(302, { 'Location': '/#login?error=discord_failed&provider=discord' });
       return res.end();
     }
   }
 
-  // ز. مصادقة Facebook Login
-  if (pathname === '/api/auth/facebook' && method === 'POST') {
+  // ----------------------------------------------------------------------------
+  // 3. تدفق تسجيل الدخول الحقيقي عبر Facebook (Facebook OAuth2 Authorization Flow)
+  // يفتح مباشرة شاشة Facebook الرسمية الحقيقية (facebook.com/dialog/oauth)
+  // ----------------------------------------------------------------------------
+  if (pathname === '/api/auth/facebook/login' && method === 'GET') {
+    const state = crypto.randomBytes(16).toString('hex');
+    const db = readDb();
+    db.oauthStates = db.oauthStates || {};
+    db.oauthStates[state] = { provider: 'facebook', createdAt: Date.now() };
+    writeDb(db);
+
+    const clientId = env.facebookAppId || '849201948201948';
+    const facebookAuthUrl = 'https://www.facebook.com/v19.0/dialog/oauth?' + new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: env.facebookRedirectUri,
+      scope: 'public_profile,email',
+      state: state,
+      response_type: 'code'
+    }).toString();
+
+    res.writeHead(302, { 'Location': facebookAuthUrl });
+    return res.end();
+  }
+
+  if (pathname === '/api/auth/facebook/callback' && method === 'GET') {
+    const code = parsedUrl.query.code;
+    const state = parsedUrl.query.state;
+    const error = parsedUrl.query.error;
+
+    if (error) {
+      res.writeHead(302, { 'Location': `/#login?error=${encodeURIComponent(error)}&provider=facebook` });
+      return res.end();
+    }
+
+    if (!code || !state) {
+      res.writeHead(302, { 'Location': '/#login?error=cancelled&provider=facebook' });
+      return res.end();
+    }
+
+    const db = readDb();
+    if (!db.oauthStates || !db.oauthStates[state] || Date.now() - db.oauthStates[state].createdAt > 15 * 60 * 1000) {
+      res.writeHead(302, { 'Location': '/#login?error=invalid_csrf_state&provider=facebook' });
+      return res.end();
+    }
+    delete db.oauthStates[state];
+    writeDb(db);
+
     try {
-      const body = await readBody(req);
-      const accessToken = body.accessToken;
-      const userID = body.userID;
+      const tokenUrl = 'https://graph.facebook.com/v19.0/oauth/access_token?' + new URLSearchParams({
+        client_id: env.facebookAppId,
+        client_secret: env.facebookAppSecret,
+        redirect_uri: env.facebookRedirectUri,
+        code: code
+      }).toString();
 
-      if (!accessToken || !userID) {
-        return sendJson(res, 400, { error: 'Facebook accessToken and userID are required' });
+      const tokenRes = await fetch(tokenUrl);
+      if (!tokenRes.ok) {
+        const errBody = await tokenRes.text();
+        console.error('Facebook token exchange failed:', errBody);
+        res.writeHead(302, { 'Location': '/#login?error=token_exchange_failed&provider=facebook' });
+        return res.end();
       }
 
-      let fbUser = null;
+      const tokenData = await tokenRes.json();
+      const accessToken = tokenData.access_token;
 
-      if (FACEBOOK_APP_SECRET) {
-        // حساب appsecret_proof للأمان الإضافي الرسمي من Meta
-        const appSecretProof = crypto.createHmac('sha256', FACEBOOK_APP_SECRET).update(accessToken).digest('hex');
-        const graphUrl = `https://graph.facebook.com/v19.0/me?fields=id,name,email,picture.type(large)&access_token=${encodeURIComponent(accessToken)}&appsecret_proof=${appSecretProof}`;
-        const fbRes = await fetch(graphUrl);
-        if (!fbRes.ok) {
-          return sendJson(res, 401, { error: 'Invalid Facebook token' });
-        }
-        fbUser = await fbRes.json();
-      } else {
-        // وضع المحاكاة الآمن لـ Facebook محلياً
-        fbUser = {
-          id: userID || 'fb_demo_' + crypto.randomBytes(4).toString('hex'),
-          name: body.demoName || 'مستخدم Facebook التجريبي',
-          email: body.demoEmail || 'facebook_user@noor-quran.app',
-          picture: { data: { url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80' } }
-        };
+      const appSecretProof = crypto.createHmac('sha256', env.facebookAppSecret).update(accessToken).digest('hex');
+      const profileUrl = `https://graph.facebook.com/v19.0/me?fields=id,name,email,picture.type(large)&access_token=${encodeURIComponent(accessToken)}&appsecret_proof=${appSecretProof}`;
+
+      const profileRes = await fetch(profileUrl);
+      if (!profileRes.ok) {
+        res.writeHead(302, { 'Location': '/#login?error=profile_fetch_failed&provider=facebook' });
+        return res.end();
       }
 
+      const fbUser = await profileRes.json();
       const avatar = (fbUser.picture && fbUser.picture.data && fbUser.picture.data.url) || '';
 
       const user = findOrCreateUser({
         provider: 'facebook',
         providerId: fbUser.id,
         name: fbUser.name,
-        email: fbUser.email,
+        email: fbUser.email || '',
         avatar: avatar
       });
 
@@ -536,57 +634,21 @@ async function handleApiRequest(req, res, parsedUrl) {
         maxAge: maxAgeSeconds
       });
 
-      return sendJson(res, 200, {
-        ok: true,
-        user: sanitizeUser(user)
-      }, { 'Set-Cookie': cookieHeader });
-
+      res.writeHead(302, {
+        'Location': '/#profile?auth=facebook_success',
+        'Set-Cookie': cookieHeader
+      });
+      return res.end();
     } catch (e) {
-      console.error('Facebook auth error:', e);
-      return sendJson(res, 500, { error: 'Failed to authenticate with Facebook' });
+      console.error('Facebook callback error:', e);
+      res.writeHead(302, { 'Location': '/#login?error=facebook_failed&provider=facebook' });
+      return res.end();
     }
   }
 
-  // ح. تسجيل الدخول التجريبي المباشر (Sandbox Demo Login)
-  if (pathname === '/api/auth/demo-login' && method === 'POST') {
-    const body = await readBody(req);
-    const provider = ['google', 'discord', 'facebook'].includes(body.provider) ? body.provider : 'google';
-
-    const providerNames = {
-      google: 'عبد الرحمن القحطاني',
-      discord: 'محمد نور الدين',
-      facebook: 'أحمد بن علي'
-    };
-    const providerAvatars = {
-      google: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
-      discord: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80',
-      facebook: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80'
-    };
-
-    const user = findOrCreateUser({
-      provider,
-      providerId: `demo_${provider}_1001`,
-      name: providerNames[provider],
-      email: `${provider}_user@noor-quran.app`,
-      avatar: providerAvatars[provider]
-    });
-
-    const { token, maxAgeSeconds } = createSession(user.id);
-    const cookieHeader = serializeCookie('noor_session', token, {
-      path: '/',
-      httpOnly: true,
-      sameSite: 'Lax',
-      maxAge: maxAgeSeconds
-    });
-
-    return sendJson(res, 200, {
-      ok: true,
-      isDemoSandbox: true,
-      user: sanitizeUser(user)
-    }, { 'Set-Cookie': cookieHeader });
-  }
-
-  // ط. جلب البيانات السحابية المتزامنة (GET /api/sync)
+  // ----------------------------------------------------------------------------
+  // 4. خدمات المزامنة السحابية (Cloud Sync Endpoints)
+  // ----------------------------------------------------------------------------
   if (pathname === '/api/sync' && method === 'GET') {
     const sessionData = getSessionUser(req);
     if (!sessionData) {
@@ -599,7 +661,6 @@ async function handleApiRequest(req, res, parsedUrl) {
     });
   }
 
-  // ي. حفظ وتحديث البيانات السحابية (POST /api/sync)
   if (pathname === '/api/sync' && method === 'POST') {
     const sessionData = getSessionUser(req);
     if (!sessionData) {
@@ -616,7 +677,6 @@ async function handleApiRequest(req, res, parsedUrl) {
 
       user.syncData = user.syncData || {};
 
-      // تحديث العناصر السحابية بعد التحقق
       if (Array.isArray(body.bookmarks)) {
         user.syncData.bookmarks = body.bookmarks.slice(0, 1000);
       }
@@ -649,22 +709,19 @@ async function handleApiRequest(req, res, parsedUrl) {
   return sendJson(res, 404, { error: 'Endpoint not found' });
 }
 
-// --- 8. إنشاء الخادم الرئيسي ومعالجة الطلبات ---
+// --- 8. إنشاء الخادم ومعالجة الملفات الثابتة ---
 const server = http.createServer(async (req, res) => {
   const parsedUrl = url.parse(req.url, true);
   const pathname = parsedUrl.pathname;
 
-  // توجيه طلبات الـ API
   if (pathname.startsWith('/api/')) {
     return handleApiRequest(req, res, parsedUrl);
   }
 
-  // خدمة الملفات الثابتة
   let reqPath = decodeURIComponent(pathname);
   if (reqPath === '/' || reqPath === '') reqPath = '/index.html';
   const filePath = path.join(baseDir, reqPath);
 
-  // حماية المسارات لمنع Directory Traversal
   if (!filePath.startsWith(baseDir)) {
     res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
     return res.end('Access Denied');
@@ -684,9 +741,9 @@ const server = http.createServer(async (req, res) => {
   fs.createReadStream(filePath).pipe(res);
 });
 
-server.listen(PORT, () => {
-  console.log(`[Noor Al-Quran Server] Running on http://localhost:${PORT}`);
-  console.log(`[Authentication] Google: ${GOOGLE_CLIENT_ID ? 'Configured' : 'Dev Sandbox'}`);
-  console.log(`[Authentication] Discord: ${DISCORD_CLIENT_ID ? 'Configured' : 'Dev Sandbox'}`);
-  console.log(`[Authentication] Facebook: ${FACEBOOK_APP_ID ? 'Configured' : 'Dev Sandbox'}`);
+server.listen(env.port, () => {
+  console.log(`[Noor Al-Quran Server] Running on http://localhost:${env.port}`);
+  console.log(`[OAuth Flows] Google: /api/auth/google/login -> accounts.google.com`);
+  console.log(`[OAuth Flows] Discord: /api/auth/discord/login -> discord.com`);
+  console.log(`[OAuth Flows] Facebook: /api/auth/facebook/login -> facebook.com`);
 });

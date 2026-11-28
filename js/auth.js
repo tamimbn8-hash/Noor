@@ -1,38 +1,18 @@
 /**
  * نُور القرآن | NOOR AL-QURAN
- * auth.js - إدارة المصادقة، الجلسات، حساب المستخدم، وربط Google, Discord, Facebook
+ * auth.js - إدارة المصادقة الرسمية المباشرة (Google, Discord, Facebook OAuth2)
  */
 
 const Auth = {
   currentUser: null,
-  config: {
-    googleClientId: '',
-    discordClientId: '',
-    facebookAppId: '',
-    isDevDemo: true
-  },
   isInitialized: false,
   _listeners: [],
 
   async init() {
-    try {
-      // 1. جلب إعدادات المصادقة العامة من الخادم
-      const cfgRes = await fetch('/api/auth/config');
-      if (cfgRes.ok) {
-        this.config = await cfgRes.json();
-      }
-    } catch (e) {
-      console.warn('[Auth] Could not fetch auth config, using defaults:', e);
-    }
-
-    // 2. فحص الجلسة الحالية
+    // 1. فحص الجلسة الحالية
     await this.checkSession();
 
-    // 3. تهيئة مزودي الخدمة (Google GIS و Facebook SDK عند توفر المفاتيح)
-    this.initGoogleClient();
-    this.initFacebookClient();
-
-    // 4. ربط أحداث واجهة تسجيل الدخول والبروفايل
+    // 2. ربط الأحداث ومعالجة بارامترات الرابط
     this.bindEvents();
     this.handleUrlParams();
     this.renderNavState();
@@ -54,7 +34,7 @@ const Auth = {
         }
       }
     } catch (e) {
-      console.warn('[Auth] Session check failed:', e);
+      console.warn('[Auth] Session check error:', e);
     }
     this.currentUser = null;
     this.renderNavState();
@@ -74,217 +54,82 @@ const Auth = {
   },
 
   /**
-   * تهيئة عميل Google Identity Services الرسمي
+   * 1. فتح تدفق Google الرسمي المباشر (accounts.google.com - Choose an account)
    */
-  initGoogleClient() {
-    if (!this.config.googleClientId) return;
-
-    if (!document.getElementById('google-gsi-script')) {
-      const script = document.createElement('script');
-      script.id = 'google-gsi-script';
-      script.src = 'https://accounts.google.com/gsi/client';
-      script.async = true;
-      script.defer = true;
-      script.onload = () => {
-        if (window.google && window.google.accounts) {
-          window.google.accounts.id.initialize({
-            client_id: this.config.googleClientId,
-            callback: (res) => this.handleGoogleCredential(res),
-            auto_select: false,
-            cancel_on_tap_outside: true
-          });
-        }
-      };
-      document.head.appendChild(script);
-    }
-  },
-
-  /**
-   * تهيئة عميل Facebook SDK الرسمي
-   */
-  initFacebookClient() {
-    if (!this.config.facebookAppId) return;
-
-    if (!document.getElementById('facebook-jssdk')) {
-      window.fbAsyncInit = () => {
-        window.FB.init({
-          appId: this.config.facebookAppId,
-          cookie: true,
-          xfbml: true,
-          version: 'v19.0'
-        });
-      };
-      const script = document.createElement('script');
-      script.id = 'facebook-jssdk';
-      script.src = 'https://connect.facebook.net/ar_AR/sdk.js';
-      script.async = true;
-      script.defer = true;
-      document.head.appendChild(script);
-    }
-  },
-
-  /**
-   * تسجيل الدخول عبر Google
-   */
-  async loginWithGoogle() {
+  loginWithGoogle() {
     this.setButtonLoading('btn-login-google', true);
     this.hideError();
-
-    // إذا كان Google Client ID معرفاً ومضبوطاً في الإنتاج
-    if (this.config.googleClientId && window.google && window.google.accounts) {
-      try {
-        window.google.accounts.id.prompt((notification) => {
-          if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
-            this.setButtonLoading('btn-login-google', false);
-          }
-        });
-      } catch (err) {
-        this.setButtonLoading('btn-login-google', false);
-        this.showError('تعذر فتح نافذة تسجيل دخول Google حالياً. يرجى المحاولة مجدداً.');
-      }
-      return;
-    }
-
-    // وضع التطوير السلس (Sandbox Mode)
-    try {
-      const res = await fetch('/api/auth/demo-login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: 'google' })
-      });
-      const data = await res.json();
-      this.setButtonLoading('btn-login-google', false);
-
-      if (data.ok && data.user) {
-        this.handleAuthSuccess(data.user, 'google');
-      } else {
-        this.showError('تعذر تسجيل الدخول حالياً. حاول مرة أخرى.');
-      }
-    } catch (e) {
-      this.setButtonLoading('btn-login-google', false);
-      this.showError('تعذر تسجيل الدخول حالياً. تحقق من اتصالك وحاول مرة أخرى.');
-    }
-  },
-
-  async handleGoogleCredential(response) {
-    if (!response || !response.credential) {
-      this.showError('لم يتم استلام بيانات التحقق من Google.');
-      this.setButtonLoading('btn-login-google', false);
-      return;
-    }
-
-    try {
-      const res = await fetch('/api/auth/google', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ credential: response.credential })
-      });
-      const data = await res.json();
-      this.setButtonLoading('btn-login-google', false);
-
-      if (data.ok && data.user) {
-        this.handleAuthSuccess(data.user, 'google');
-      } else {
-        this.showError('تعذر التحقق من حساب Google. حاول مرة أخرى.');
-      }
-    } catch (e) {
-      this.setButtonLoading('btn-login-google', false);
-      this.showError('تعذر إكمال المصادقة عبر Google. حاول مرة أخرى.');
-    }
+    // التحويل فورًا إلى مسار OAuth الرسمي لـ Google
+    window.location.href = '/api/auth/google/login';
   },
 
   /**
-   * تسجيل الدخول عبر Discord
+   * 2. فتح تدفق Discord الرسمي المباشر (discord.com/oauth2/authorize)
    */
   loginWithDiscord() {
     this.setButtonLoading('btn-login-discord', true);
     this.hideError();
-
-    // التوجيه إلى مسار السيرفر الآمن الذي ينشئ الـ state ويحميه
+    // التحويل فورًا إلى مسار OAuth2 الرسمي لـ Discord
     window.location.href = '/api/auth/discord/login';
   },
 
   /**
-   * تسجيل الدخول عبر Facebook
+   * 3. فتح تدفق Facebook الرسمي المباشر (facebook.com/dialog/oauth)
    */
-  async loginWithFacebook() {
+  loginWithFacebook() {
     this.setButtonLoading('btn-login-facebook', true);
     this.hideError();
-
-    if (this.config.facebookAppId && window.FB) {
-      window.FB.login(async (response) => {
-        if (response.authResponse) {
-          try {
-            const res = await fetch('/api/auth/facebook', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                accessToken: response.authResponse.accessToken,
-                userID: response.authResponse.userID
-              })
-            });
-            const data = await res.json();
-            this.setButtonLoading('btn-login-facebook', false);
-            if (data.ok && data.user) {
-              this.handleAuthSuccess(data.user, 'facebook');
-            } else {
-              this.showError('تعذر التحقق من حساب Facebook.');
-            }
-          } catch (e) {
-            this.setButtonLoading('btn-login-facebook', false);
-            this.showError('حدث خطأ أثناء الاتصال بحساب Facebook.');
-          }
-        } else {
-          this.setButtonLoading('btn-login-facebook', false);
-        }
-      }, { scope: 'public_profile,email' });
-      return;
-    }
-
-    // وضع التطوير السلس (Sandbox Mode)
-    try {
-      const res = await fetch('/api/auth/demo-login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: 'facebook' })
-      });
-      const data = await res.json();
-      this.setButtonLoading('btn-login-facebook', false);
-
-      if (data.ok && data.user) {
-        this.handleAuthSuccess(data.user, 'facebook');
-      } else {
-        this.showError('تعذر تسجيل الدخول حالياً. حاول مرة أخرى.');
-      }
-    } catch (e) {
-      this.setButtonLoading('btn-login-facebook', false);
-      this.showError('تعذر تسجيل الدخول حالياً. حاول مرة أخرى.');
-    }
+    // التحويل فورًا إلى مسار Facebook Login الرسمي
+    window.location.href = '/api/auth/facebook/login';
   },
 
   /**
-   * معالجة نجاح تسجيل الدخول والانتقال السلس
+   * معالجة نتائج العودة من OAuth
    */
-  async handleAuthSuccess(user, provider) {
-    this.currentUser = user;
-    this.renderNavState();
-    this.renderProfileView();
-    this.closeGuestPrompt();
+  handleUrlParams() {
+    const hash = window.location.hash || '';
+    const search = window.location.search || '';
+    let paramsString = '';
 
-    // تشغيل مزامنة السحابة
-    if (window.Sync) {
-      await Sync.pull();
+    if (hash.includes('?')) {
+      paramsString = hash.split('?')[1];
+    } else if (search) {
+      paramsString = search.replace(/^\?/, '');
     }
 
-    this.notify('login', user);
+    if (!paramsString) return;
 
-    if (window.App && typeof window.App.showToast === 'function') {
-      window.App.showToast(`مرحباً بك يا ${user.name}، تم تسجيل الدخول والمزامنة بنجاح.`);
-    }
+    const params = new URLSearchParams(paramsString);
+    const authSuccess = params.get('auth');
+    const authError = params.get('error');
 
-    // الانتقال للبروفايل أو استئناف القراءة
-    if (window.App && typeof window.App.navigateTo === 'function') {
-      window.App.navigateTo('profile');
+    if (authSuccess) {
+      this.checkSession().then(u => {
+        if (u) {
+          const providerNames = { google: 'Google', discord: 'Discord', facebook: 'Facebook' };
+          const pName = providerNames[u.provider] || u.provider;
+          if (window.App && typeof window.App.showToast === 'function') {
+            window.App.showToast(`أهلاً بك يا ${u.name}! تم تسجيل الدخول بنجاح عبر حساب ${pName} الحقيقي.`);
+          }
+          if (window.Sync) Sync.pull();
+          if (window.App && typeof window.App.navigateTo === 'function') {
+            window.App.navigateTo('profile');
+          }
+        }
+      });
+      window.history.replaceState(null, '', window.location.pathname + '#profile');
+    } else if (authError) {
+      const errorMap = {
+        cancelled: 'تم إلغاء عملية تسجيل الدخول أو إغلاق الصفحة.',
+        access_denied: 'تم رفض طلب منح الصلاحيات من قبل الحساب.',
+        invalid_csrf_state: 'انتهت صلاحية جلسة تسجيل الدخول المؤقتة، يرجى المحاولة مجددًا.',
+        token_exchange_failed: 'تعذر التحقق من الرمز مع المزود الرسمي.',
+        google_failed: 'حدث خطأ أثناء الاتصال بـ Google.',
+        discord_failed: 'حدث خطأ أثناء الاتصال بـ Discord.',
+        facebook_failed: 'حدث خطأ أثناء الاتصال بـ Facebook.'
+      };
+      this.showError(errorMap[authError] || 'حدث خطأ أثناء تسجيل الدخول. يرجى المحاولة لاحقاً.');
+      window.history.replaceState(null, '', window.location.pathname + '#login');
     }
   },
 
@@ -295,7 +140,7 @@ const Auth = {
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
     } catch (e) {
-      console.warn('[Auth] Logout network error:', e);
+      console.warn('[Auth] Logout error:', e);
     }
 
     this.currentUser = null;
@@ -312,7 +157,7 @@ const Auth = {
   },
 
   /**
-   * تحديث أزرار وواجهة الهيدر والقائمة المنسدلة
+   * تحديث واجهة الهيدر والقائمة المنسدلة
    */
   renderNavState() {
     const loginBtn = document.getElementById('btn-header-login');
@@ -327,9 +172,15 @@ const Auth = {
       if (loginBtn) loginBtn.style.display = 'none';
       if (userMenu) userMenu.style.display = 'inline-flex';
 
-      const avatarSrc = this.currentUser.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80';
-      if (avatarImg) avatarImg.src = avatarSrc;
-      if (nameSpan) nameSpan.textContent = this.currentUser.name.split(' ')[0] || 'حسابي';
+      const avatarSrc = this.currentUser.avatar || 'assets/icons/icon-192.png';
+      if (avatarImg) {
+        avatarImg.src = avatarSrc;
+        avatarImg.onerror = () => { avatarImg.src = 'assets/icons/icon-192.png'; };
+      }
+      if (nameSpan) {
+        const firstName = this.currentUser.name ? this.currentUser.name.split(' ')[0] : 'حسابي';
+        nameSpan.textContent = firstName;
+      }
       if (dropName) dropName.textContent = this.currentUser.name;
       if (dropEmail) dropEmail.textContent = this.currentUser.email || 'حساب موثق';
 
@@ -348,7 +199,7 @@ const Auth = {
   },
 
   /**
-   * تحديث وتعبئة محتويات صفحة البروفايل
+   * تعبئة بيانات البروفايل
    */
   renderProfileView() {
     if (!this.currentUser) return;
@@ -360,17 +211,16 @@ const Auth = {
     const pMemberSince = document.getElementById('profile-member-since');
     const pLastSync = document.getElementById('profile-last-sync-time');
 
-    if (pAvatar) pAvatar.src = this.currentUser.avatar || '';
+    if (pAvatar) {
+      pAvatar.src = this.currentUser.avatar || 'assets/icons/icon-192.png';
+      pAvatar.onerror = () => { pAvatar.src = 'assets/icons/icon-192.png'; };
+    }
     if (pName) pName.textContent = this.currentUser.name;
     if (pEmail) pEmail.textContent = this.currentUser.email || 'لا يوجد بريد إلكتروني عام';
 
     if (pProviderBadge) {
-      const pIcons = {
-        google: 'Google',
-        discord: 'Discord',
-        facebook: 'Facebook'
-      };
-      pProviderBadge.textContent = `مسجل بواسطة ${pIcons[this.currentUser.provider] || 'الحساب المعتمد'}`;
+      const pIcons = { google: 'Google', discord: 'Discord', facebook: 'Facebook' };
+      pProviderBadge.textContent = `مسجل بواسطة ${pIcons[this.currentUser.provider] || 'المصادقة الرسمية'}`;
     }
 
     if (pMemberSince && this.currentUser.createdAt) {
@@ -383,7 +233,6 @@ const Auth = {
       pLastSync.textContent = `آخر مزامنة سحابية: ${syncDate.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}`;
     }
 
-    // تحديث إحصائيات المفضلة وآخر قراءة
     if (window.Quran) {
       const bookmarks = Quran.bookmarks || [];
       const countEl = document.getElementById('profile-stat-favorites-count');
@@ -399,49 +248,12 @@ const Auth = {
         lastReadPageEl.textContent = `الصفحة ${lastRead.pageNumber}`;
       }
     }
-
-    // القارئ المفضل
-    if (window.Settings) {
-      const reciterId = Settings.get('defaultReciter') || 'ar.alafasy';
-      const reciterNameEl = document.getElementById('profile-stat-reciter');
-      const reciterNames = {
-        'ar.alafasy': 'مشاري العفاسي',
-        'ar.abdulbasitmurattal': 'عبد الباسط عبد الصمد',
-        'ar.minshawi': 'محمد صديق المنشاوي',
-        'ar.husary': 'محمود خليل الحصري',
-        'ar.ghamadi': 'سعد الغامدي',
-        'ar.mahermuaiqly': 'ماهر المعيقلي'
-      };
-      if (reciterNameEl) reciterNameEl.textContent = reciterNames[reciterId] || 'مشاري العفاسي';
-    }
   },
 
   /**
-   * معالجة بارامترات الرابط بعد العودة من OAuth
-   */
-  handleUrlParams() {
-    const hash = window.location.hash || '';
-    if (hash.includes('auth=discord_success')) {
-      this.checkSession().then(u => {
-        if (u) {
-          if (window.App && typeof window.App.showToast === 'function') {
-            window.App.showToast('تم تسجيل الدخول بنجاح عبر حساب Discord.');
-          }
-          if (window.Sync) Sync.pull();
-        }
-      });
-      window.history.replaceState(null, '', '#profile');
-    } else if (hash.includes('error=')) {
-      this.showError('تعذر إكمال تسجيل الدخول. يرجى إعادة المحاولة.');
-      window.history.replaceState(null, '', '#login');
-    }
-  },
-
-  /**
-   * ربط عناصر الواجهة
+   * ربط الأزرار والأحداث
    */
   bindEvents() {
-    // أزرار تسجيل الدخول في صفحة Login
     const btnGoogle = document.getElementById('btn-login-google');
     if (btnGoogle) {
       btnGoogle.addEventListener('click', () => this.loginWithGoogle());
@@ -457,7 +269,6 @@ const Auth = {
       btnFacebook.addEventListener('click', () => this.loginWithFacebook());
     }
 
-    // القائمة المنسدلة للمستخدم في الهيدر
     const userToggle = document.getElementById('btn-user-dropdown-toggle');
     const userDropdown = document.getElementById('user-dropdown-menu');
     if (userToggle && userDropdown) {
@@ -476,7 +287,32 @@ const Auth = {
       });
     }
 
-    // زر تسجيل الخروج
+    const dropFavs = document.getElementById('dropdown-link-favs');
+    if (dropFavs) {
+      dropFavs.addEventListener('click', (e) => {
+        e.preventDefault();
+        if (userDropdown) userDropdown.classList.remove('active');
+        if (window.App) window.App.navigateTo('quran');
+        setTimeout(() => {
+          const tab = document.querySelector('.quran-tab-btn[data-tab="bookmarks"]');
+          if (tab) tab.click();
+        }, 150);
+      });
+    }
+
+    const dropLastRead = document.getElementById('dropdown-link-last-read');
+    if (dropLastRead) {
+      dropLastRead.addEventListener('click', (e) => {
+        e.preventDefault();
+        if (userDropdown) userDropdown.classList.remove('active');
+        if (window.Quran && typeof Quran.resumeLastRead === 'function') {
+          Quran.resumeLastRead();
+        } else if (window.App) {
+          window.App.navigateTo('quran');
+        }
+      });
+    }
+
     const logoutBtn = document.getElementById('btn-dropdown-logout');
     if (logoutBtn) {
       logoutBtn.addEventListener('click', (e) => {
@@ -494,7 +330,6 @@ const Auth = {
       });
     }
 
-    // زر مزامنة الآن اليدوي في البروفايل
     const syncNowBtn = document.getElementById('btn-profile-sync-now');
     if (syncNowBtn) {
       syncNowBtn.addEventListener('click', async () => {
@@ -507,7 +342,6 @@ const Auth = {
       });
     }
 
-    // أزرار نافذة موجه الزائر (Guest Prompt Modal)
     const gpGoogle = document.getElementById('btn-guest-prompt-google');
     if (gpGoogle) gpGoogle.addEventListener('click', () => this.loginWithGoogle());
 
@@ -527,9 +361,7 @@ const Auth = {
   showGuestPrompt(contextMsg) {
     const modal = document.getElementById('guest-prompt-modal');
     const msgEl = document.getElementById('guest-prompt-context-text');
-    if (msgEl && contextMsg) {
-      msgEl.textContent = contextMsg;
-    }
+    if (msgEl && contextMsg) msgEl.textContent = contextMsg;
     if (modal) {
       modal.style.display = 'flex';
       void modal.offsetWidth;
@@ -576,3 +408,5 @@ const Auth = {
     }
   }
 };
+
+window.Auth = Auth;

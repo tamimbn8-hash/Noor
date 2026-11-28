@@ -25,24 +25,14 @@ const Sync = {
     }
   },
 
-  /**
-   * جدولة إرسال التحديثات السحابية بتخميد (Debounce 1200ms) لمنع إرهاق الشبكة
-   */
   schedulePush() {
     if (!window.Auth || !Auth.currentUser) return;
-
-    if (this._debounceTimer) {
-      clearTimeout(this._debounceTimer);
-    }
-
+    if (this._debounceTimer) clearTimeout(this._debounceTimer);
     this._debounceTimer = setTimeout(() => {
       this.push();
     }, 1200);
   },
 
-  /**
-   * تجميع البيانات المحلية الحالية لتجهيزها للإرسال
-   */
   collectLocalData() {
     const data = {
       bookmarks: [],
@@ -52,7 +42,6 @@ const Sync = {
       tasbeeh: {}
     };
 
-    // 1. مفضلة الآيات
     if (window.Quran && Array.isArray(Quran.bookmarks)) {
       data.bookmarks = Quran.bookmarks;
     } else {
@@ -62,7 +51,6 @@ const Sync = {
       } catch (e) {}
     }
 
-    // 2. آخر قراءة
     if (window.Quran && Quran.lastRead) {
       data.lastRead = Quran.lastRead;
     } else {
@@ -72,12 +60,10 @@ const Sync = {
       } catch (e) {}
     }
 
-    // 3. أذكار اليوم
     if (window.Adhkar && Adhkar.userProgress) {
       data.adhkarProgress = Adhkar.userProgress;
     }
 
-    // 4. إعدادات المستخدم
     if (window.Settings && typeof Settings.getAll === 'function') {
       data.settings = Settings.getAll();
     } else {
@@ -87,7 +73,6 @@ const Sync = {
       } catch (e) {}
     }
 
-    // 5. إحصائيات السبحة
     if (window.Tasbeeh) {
       data.tasbeeh = {
         totalCount: Tasbeeh.totalCount || 0,
@@ -99,9 +84,6 @@ const Sync = {
     return data;
   },
 
-  /**
-   * رفع البيانات المحلية وتحديث السحابة (Push to Cloud)
-   */
   async push() {
     if (!window.Auth || !Auth.currentUser) return false;
     if (this.isSyncing) return false;
@@ -111,7 +93,6 @@ const Sync = {
 
     try {
       const payload = this.collectLocalData();
-
       const res = await fetch('/api/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -141,9 +122,6 @@ const Sync = {
     }
   },
 
-  /**
-   * جلب البيانات السحابية ودمجها مع الجهاز الحالي (Pull from Cloud)
-   */
   async pull() {
     if (!window.Auth || !Auth.currentUser) return false;
 
@@ -158,7 +136,7 @@ const Sync = {
       const cloudData = result.data || {};
       this.lastSyncedAt = result.lastSyncedAt || cloudData.lastSyncedAt;
 
-      // 1. دمج المفضلة (دمج اتحادي بدون فقدان المحفوظ محلياً)
+      // دمج المفضلة
       if (Array.isArray(cloudData.bookmarks) && window.Quran) {
         const local = Quran.bookmarks || [];
         const combined = Array.from(new Set([...cloudData.bookmarks, ...local]));
@@ -169,7 +147,7 @@ const Sync = {
         }
       }
 
-      // 2. تحديث موضع آخر قراءة
+      // تحديث آخر موضع قراءة
       if (cloudData.lastRead && window.Quran) {
         const cloudTime = cloudData.lastRead.timestamp || 0;
         const localTime = (Quran.lastRead && Quran.lastRead.timestamp) || 0;
@@ -179,7 +157,7 @@ const Sync = {
         }
       }
 
-      // 3. تطبيق الإعدادات السحابية
+      // تطبيق الإعدادات
       if (cloudData.settings && window.Settings) {
         for (const key in cloudData.settings) {
           Settings.set(key, cloudData.settings[key]);
@@ -189,7 +167,7 @@ const Sync = {
         }
       }
 
-      // 4. تحديث تقدم السبحة
+      // تحديث السبحة
       if (cloudData.tasbeeh && window.Tasbeeh) {
         if (cloudData.tasbeeh.totalCount > (Tasbeeh.totalCount || 0)) {
           Tasbeeh.totalCount = cloudData.tasbeeh.totalCount;
@@ -216,9 +194,6 @@ const Sync = {
     }
   },
 
-  /**
-   * تحديث مؤشر المزامنة في شارة البروفايل
-   */
   updateSyncBadge(status) {
     const badge = document.getElementById('profile-sync-status-indicator');
     const label = document.getElementById('profile-sync-status-label');
@@ -230,10 +205,12 @@ const Sync = {
       label.textContent = 'جاري المزامنة السحابية...';
     } else if (status === 'success') {
       badge.classList.add('success');
-      label.textContent = 'المزامنة السحابية مفعّلة ونشطة';
+      label.textContent = 'المزامنة السحابية مُفعّلة ونشطة';
     } else if (status === 'error') {
       badge.classList.add('error');
       label.textContent = 'تعذر المزامنة مؤقتاً';
     }
   }
 };
+
+window.Sync = Sync;

@@ -249,9 +249,6 @@ const Adhkar = {
     try {
       const todayKey = new Date().toISOString().split('T')[0];
       localStorage.setItem(`noor_adhkar_progress_${todayKey}`, JSON.stringify(this.userProgress));
-      if (window.Sync && typeof window.Sync.schedulePush === 'function') {
-        window.Sync.schedulePush();
-      }
     } catch (e) {
       console.error(e);
     }
