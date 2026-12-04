@@ -164,7 +164,7 @@ const NoorCursor = {
     this.ring = ring;
     this.canvas = canvas;
 
-    document.body.classList.add('noor-custom-cursor-enabled');
+    // لا نضيف الكلاس هنا، سيتم إضافته في show() عند الظهور الفعلي
   },
 
   initCanvas() {
@@ -392,6 +392,8 @@ const NoorCursor = {
     this.isVisible = true;
     if (this.container) {
       this.container.classList.remove('hidden');
+      // إضافة الكلاس للجسم عند ظهور المؤشر المخصص فعلياً
+      document.body.classList.add('noor-custom-cursor-enabled');
     }
   },
 
@@ -399,13 +401,14 @@ const NoorCursor = {
     this.isVisible = false;
     if (this.container) {
       this.container.classList.add('hidden');
+      // إزالة الكلاس عند إخفاء المؤشر المخصص
+      document.body.classList.remove('noor-custom-cursor-enabled');
     }
   },
 
   toggle(enable) {
     this.isEnabled = !!enable;
     if (this.isEnabled) {
-      document.body.classList.add('noor-custom-cursor-enabled');
       if (this.container) this.container.style.display = 'block';
       this.show();
     } else {
