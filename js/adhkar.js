@@ -177,6 +177,66 @@ const Adhkar = {
         reward: "الوفاء بعهد الإيمان والموت على ملة التوحيد الخالص.",
         reference: "مسند أحمد وصحيح الجامع"
       }
+    ],
+    afterPrayer: [
+      {
+        id: "ap1",
+        text: "أَسْتَغْفِرُ اللَّهَ (ثَلَاثاً) اللَّهُمَّ أَنْتَ السَّلَامُ وَمِنْكَ السَّلَامُ، تَبَارَكْتَ يَا ذَا الْجَلَالِ وَالْإِكْرَامِ.",
+        count: 1,
+        reward: "أول ما يُقال عقب التسليم من الصلاة المكتوبة اقتداءً بسنة النبي ﷺ.",
+        reference: "صحيح مسلم"
+      },
+      {
+        id: "ap2",
+        text: "لَا إِلَهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ، لَهُ الْمُلْكُ وَلَهُ الْحَمْدُ وَهُوَ عَلَى كُلِّ شَيْءٍ قَدِيرٌ، اللَّهُمَّ لَا مَانِعَ لِمَا أَعْطَيْتَ، وَلَا مُعْطِيَ لِمَا مَنَعْتَ، وَلَا يَنْفَعُ ذَا الْجَدِّ مِنْكَ الْجَدُّ.",
+        count: 1,
+        reward: "إقرار بالتوحيد الخالص وتفويض النعم لله عز وجل دبر كل صلاة مكتوبة.",
+        reference: "صحيح البخاري ومسلم"
+      },
+      {
+        id: "ap3",
+        text: "سُبْحَانَ اللَّهِ، وَالْحَمْدُ لِلَّهِ، وَاللَّهُ أَكْبَرُ (33 مرة ثم تمام المائة: لَا إِلَهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ).",
+        count: 33,
+        reward: "غُفرت خطاياه وإن كانت مثل زبد البحر.",
+        reference: "صحيح مسلم"
+      },
+      {
+        id: "ap4",
+        text: "آيَةُ الْكُرْسِيِّ: اللَّهُ لَا إِلَٰهَ إِلَّا هُوَ الْحَيُّ الْقَيُّومُ ۚ لَا تَأْخُذُهُ سِنَةٌ وَلَا نَوْمٌ...",
+        count: 1,
+        reward: "من قرأها دبر كل صلاة مكتوبة لم يمنعه من دخول الجنة إلا أن يموت.",
+        reference: "سنن النسائي وصححه الألباني"
+      }
+    ],
+    sleep: [
+      {
+        id: "sl1",
+        text: "بِاسْمِكَ رَبِّي وَضَعْتُ جَنْبِي، وَبِكَ أَرْفَعُهُ، فَإِنْ أَمْسَكْتَ نَفْسِي فَارْحَمْهَا، وَإِنْ أَرْسَلْتَهَا فَاحْفَظْهَا بِمَا تَحْفَظُ بِهِ عِبَادَكَ الصَّالِحِينَ.",
+        count: 1,
+        reward: "استوداع الروح عند الله قبل النوم وطلب حفظه ورعايته.",
+        reference: "صحيح البخاري ومسلم"
+      },
+      {
+        id: "sl2",
+        text: "اللَّهُمَّ قِنِي عَذَابَكَ يَوْمَ تَبْعَثُ عِبَادَكَ.",
+        count: 3,
+        reward: "دعاء كان النبي ﷺ يضعه تحت خده الأيمن عند منامه.",
+        reference: "سنن أبي داود والترمذي"
+      },
+      {
+        id: "sl3",
+        text: "بِاسْمِكَ اللَّهُمَّ أَمُوتُ وَأَحْيَا.",
+        count: 1,
+        reward: "ذكر النوم المأثور واستحضار معية الله في السكون واليقظة.",
+        reference: "صحيح البخاري"
+      },
+      {
+        id: "sl4",
+        text: "سُبْحَانَ اللَّهِ (33)، وَالْحَمْدُ لِلَّهِ (33)، وَاللَّهُ أَكْبَرُ (34).",
+        count: 1,
+        reward: "خيرٌ لكما من خادم؛ وصية النبي ﷺ لفاطمة وعلي رضي الله عنهما عند النوم.",
+        reference: "صحيح البخاري ومسلم"
+      }
     ]
   },
 
@@ -217,12 +277,17 @@ const Adhkar = {
     });
   },
 
+  getLocalDateKey() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  },
+
   async tryRefreshFromFile() {
     try {
       if (window.API && typeof window.API.getAdhkar === 'function') {
         const fetched = await window.API.getAdhkar();
         if (fetched && fetched.morning && fetched.morning.length > 0) {
-          this.data = fetched;
+          this.data = { ...this.data, ...fetched };
           this.render();
         }
       }
@@ -233,7 +298,7 @@ const Adhkar = {
 
   loadProgress() {
     try {
-      const todayKey = new Date().toISOString().split('T')[0];
+      const todayKey = this.getLocalDateKey();
       const saved = localStorage.getItem(`noor_adhkar_progress_${todayKey}`);
       if (saved) {
         this.userProgress = JSON.parse(saved);
@@ -247,7 +312,7 @@ const Adhkar = {
 
   saveProgress() {
     try {
-      const todayKey = new Date().toISOString().split('T')[0];
+      const todayKey = this.getLocalDateKey();
       localStorage.setItem(`noor_adhkar_progress_${todayKey}`, JSON.stringify(this.userProgress));
     } catch (e) {
       console.error(e);
@@ -288,13 +353,27 @@ const Adhkar = {
   /**
    * 1. ريندر قسم الأذكار الرئيسي (#section-adhkar)
    */
+  getCategoryList(tab) {
+    return this.data[tab] || this.data.morning || [];
+  },
+
+  getCategoryLabel(tab) {
+    const labels = {
+      morning: 'أذكار الصباح',
+      evening: 'أذكار المساء',
+      afterPrayer: 'أذكار بعد الصلاة',
+      sleep: 'أذكار النوم'
+    };
+    return labels[tab] || 'أذكار الصباح';
+  },
+
   renderSectionAdhkar() {
     const container = document.getElementById('adhkar-cards-container');
     const progressFill = document.getElementById('adhkar-total-progress-fill');
     const progressText = document.getElementById('adhkar-total-progress-text');
     if (!container) return;
 
-    const list = this.activeTab === 'morning' ? this.data.morning : this.data.evening;
+    const list = this.getCategoryList(this.activeTab);
     const itemsToDisplay = this.viewFilter === 'daily' ? this.getDailyFeatured(list) : list;
 
     if (!itemsToDisplay || itemsToDisplay.length === 0) {
@@ -316,7 +395,6 @@ const Adhkar = {
       return this.generateCardHTML(item, targetCount, remaining, isDone, index, 'section');
     }).join('');
 
-    // تحديث شريط الإنجاز الكلي
     const totalItems = itemsToDisplay.length;
     const overallPct = totalItems > 0 ? Math.round((completedCount / totalItems) * 100) : 0;
 
@@ -324,9 +402,6 @@ const Adhkar = {
     if (progressText) progressText.textContent = `${overallPct}% (${completedCount} من ${totalItems})`;
   },
 
-  /**
-   * 2. ريندر ويدجت أذكار اليوم المباركة في الصفحة الرئيسية (#section-home)
-   */
   renderHomeDailyWidget() {
     const homeContainer = document.getElementById('home-daily-adhkar-cards');
     const homeProgressFill = document.getElementById('home-daily-progress-fill');
@@ -334,11 +409,12 @@ const Adhkar = {
     const homeBadge = document.getElementById('home-adhkar-time-badge');
     if (!homeContainer) return;
 
+    const homeTab = (this.activeTab === 'morning' || this.activeTab === 'evening') ? this.activeTab : 'morning';
     if (homeBadge) {
-      homeBadge.textContent = this.activeTab === 'morning' ? 'أذكار الصباح' : 'أذكار المساء';
+      homeBadge.textContent = this.getCategoryLabel(homeTab);
     }
 
-    const list = this.activeTab === 'morning' ? this.data.morning : this.data.evening;
+    const list = this.getCategoryList(homeTab);
     const dailyItems = this.getDailyFeatured(list);
 
     if (!dailyItems || dailyItems.length === 0) {
@@ -374,12 +450,15 @@ const Adhkar = {
    */
   generateCardHTML(item, targetCount, remaining, isDone, index, source) {
     const progressPct = ((targetCount - remaining) / targetCount) * 100;
-    const tabName = this.activeTab === 'morning' ? 'أذكار الصباح' : 'أذكار المساء';
+    const tabName = source === 'home' && (this.activeTab !== 'morning' && this.activeTab !== 'evening')
+      ? 'أذكار الصباح'
+      : this.getCategoryLabel(this.activeTab);
 
     return `
       <div class="adhkar-card ${isDone ? 'is-completed' : ''}" 
            id="adhkar-card-${source}-${item.id}"
            onclick="Adhkar.handleCardClick('${item.id}', ${targetCount}, event)"
+           onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();Adhkar.handleCardClick('${item.id}', ${targetCount}, event);}"
            title="${isDone ? 'تم إتمام هذا الذكر اليوم • اضغط لإعادة القراءة' : 'اضغط على البطاقة في أي مكان لاحتساب التكرار'}"
            role="button"
            tabindex="0">
@@ -389,10 +468,15 @@ const Adhkar = {
             <span class="adhkar-index-badge">الذكر #${index + 1}</span>
             <span class="adhkar-badge">${tabName}</span>
           </div>
-          <span class="adhkar-reference">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
-            ${item.reference}
-          </span>
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <span class="adhkar-reference">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+              ${item.reference}
+            </span>
+            <button type="button" class="adhkar-copy-btn" title="نسخ الذكر" onclick="event.stopPropagation(); Adhkar.copyDhikr('${item.id}')">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            </button>
+          </div>
         </div>
 
         <div class="adhkar-card-body">
@@ -471,6 +555,18 @@ const Adhkar = {
       if (window.App) {
         App.showToast('أحسنت! هذا الذكر مكتمل لليوم بفضل الله', 2000);
       }
+    }
+  },
+
+  copyDhikr(id) {
+    const allItems = Object.values(this.data).flat();
+    const item = allItems.find(x => x.id === id);
+    if (!item) return;
+    const formatted = `${item.text}\n[${item.reference}] • نُور القرآن`;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(formatted).then(() => {
+        if (window.App) App.showToast('تم نسخ الذكر المبارك بنجاح');
+      }).catch(() => {});
     }
   },
 

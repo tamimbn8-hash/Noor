@@ -21,7 +21,7 @@ const Settings = {
     customCursor: true, // مؤشر الفأرة الروحاني السلس
     spiritualAnimations: true,
     playbackSpeed: 1, // 0.75, 1, 1.25, 1.5
-    defaultReciter: 'ar.alafasy',
+    defaultReciter: 'afs',
     audioAutoplay: true,
     adhanSound: true,
     adhanVolume: 1.0,
@@ -50,12 +50,14 @@ const Settings = {
   },
 
   state: {},
+  _initialized: false,
 
   init() {
+    if (this._initialized) return;
+    this._initialized = true;
     this.load();
     this.applyAll();
     this.bindEvents();
-    // تهيئة واجهة الإعدادات الفاخرة بعد تحميل المستند
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', () => this.initLuxuryUI());
     } else {
@@ -254,9 +256,11 @@ const Settings = {
         const activePanel = document.getElementById(`settings-panel-${targetTab}`);
         if (activePanel) {
           activePanel.classList.add('active');
-          // صوت ناعم للنقر إذا كان مفعلاً
-          if (window.Sound && typeof window.Sound.playClickSound === 'function') {
-            window.Sound.playClickSound();
+          if (targetTab === 'privacy') {
+            this.updateDataStats();
+          }
+          if (window.Sound && typeof window.Sound.playUIClick === 'function') {
+            window.Sound.playUIClick();
           }
         }
       });
@@ -355,14 +359,22 @@ const Settings = {
     const resetBtn = document.getElementById('btn-reset-all-settings');
     if (resetBtn) {
       resetBtn.addEventListener('click', () => {
-        const confirmed = confirm('هل أنت متأكد من رغبتك في استعادة كافة الإعدادات الافتراضية للمنصة؟');
-        if (confirmed) {
+        const doReset = () => {
           localStorage.removeItem(this.STORAGE_KEY);
           this.state = Object.assign({}, this.defaults);
           this.save();
           this.applyAll();
-          this.showToast('تمت استعادة كافة الإعدادات الافتراضية بنجاح 🔄');
+          this.showToast('تمت استعادة كافة الإعدادات الافتراضية بنجاح');
           setTimeout(() => location.reload(), 800);
+        };
+        if (window.App && typeof App.openDialog === 'function') {
+          App.openDialog({
+            title: 'استعادة الإعدادات الافتراضية',
+            message: 'هل أنت متأكد من رغبتك في استعادة كافة الإعدادات الافتراضية للمنصة؟',
+            confirmText: 'نعم، استعادة الافتراضي',
+            isDanger: true,
+            onConfirm: doReset
+          });
         }
       });
     }
@@ -371,15 +383,32 @@ const Settings = {
     const clearHistoryBtn = document.getElementById('btn-clear-reading-history');
     if (clearHistoryBtn) {
       clearHistoryBtn.addEventListener('click', () => {
-        const confirmed = confirm('هل تريد بالتأكيد مسح مواضع القراءة المحفوظة وقائمة المفضلة؟');
-        if (confirmed) {
+        const doClear = () => {
           localStorage.removeItem('noor_quran_last_read');
+          localStorage.removeItem('noor_last_quran_position');
           localStorage.removeItem('noor_quran_bookmarks');
           this.state.favorites = [];
           this.state.lastQuranPosition = Object.assign({}, this.defaults.lastQuranPosition);
           this.save();
+          if (window.Quran) {
+            Quran.bookmarks = [];
+            Quran.lastPosition = null;
+            Quran.renderBookmarks();
+            Quran.renderSurahsGrid();
+            Quran.renderContinueReadingCard();
+            Quran.updateHomeLastReadBanner();
+          }
           this.updateDataStats();
-          this.showToast('تم مسح سجل القراءة والمفضلة بنجاح 🗑️');
+          this.showToast('تم مسح سجل القراءة والمفضلة بنجاح');
+        };
+        if (window.App && typeof App.openDialog === 'function') {
+          App.openDialog({
+            title: 'مسح سجل القراءة والمفضلة',
+            message: 'هل تريد بالتأكيد مسح مواضع القراءة المحفوظة وقائمة الآيات المفضلة؟',
+            confirmText: 'مسح السجل والمفضلة',
+            isDanger: true,
+            onConfirm: doClear
+          });
         }
       });
     }
@@ -391,7 +420,6 @@ const Settings = {
     const lastSurahEl = document.getElementById('stat-last-surah-page');
     const storageSizeEl = document.getElementById('stat-storage-size');
 
-    // 1. عدد المفضلة
     let favCount = 0;
     try {
       const bmarks = localStorage.getItem('noor_quran_bookmarks');
@@ -400,9 +428,8 @@ const Settings = {
     } catch (e) {}
     if (favCountEl) favCountEl.textContent = favCount;
 
-    // 2. آخر موضع قراءة
     try {
-      const lastRead = localStorage.getItem('noor_quran_last_read');
+      const lastRead = localStorage.getItem('noor_last_quran_position') || localStorage.getItem('noor_quran_last_read');
       if (lastRead) {
         const lr = JSON.parse(lastRead);
         if (lastSurahEl) lastSurahEl.textContent = `${lr.surahName || 'الفاتحة'} (ص ${lr.pageNumber || 1})`;
@@ -412,7 +439,6 @@ const Settings = {
       }
     } catch (e) {}
 
-    // 3. حجم التخزين الكلي المستخدم
     try {
       let totalBytes = 0;
       for (let i = 0; i < localStorage.length; i++) {
@@ -444,5 +470,3 @@ const Settings = {
 
 window.Settings = Settings;
 
-// تهيئة الإعدادات
-Settings.init();

@@ -4,7 +4,6 @@
  */
 
 const Qibla = {
-  // إحداثيات الكعبة المشرفة في مكة المكرمة
   KAABA_LAT: 21.422487,
   KAABA_LNG: 39.826206,
 
@@ -13,8 +12,10 @@ const Qibla = {
   qiblaBearing: 0,
   distanceKm: 0,
   deviceHeading: 0,
+  smoothHeading: 0,
   hasCompassSensor: false,
   isPermissionGranted: false,
+  wasAligned: false,
 
   init() {
     this.bindDOMEvents();
@@ -35,9 +36,6 @@ const Qibla = {
     this.updateUI();
   },
 
-  /**
-   * حساب زاوية القبلة الدقيقة باستخدام صيغة Great-Circle Azimuth
-   */
   calculateBearing(lat1, lon1, lat2, lon2) {
     const toRad = deg => (deg * Math.PI) / 180;
     const toDeg = rad => (rad * 180) / Math.PI;
@@ -53,11 +51,8 @@ const Qibla = {
     return (bearing + 360) % 360;
   },
 
-  /**
-   * حساب المسافة بالكيلومتر عبر Haversine formula
-   */
   calculateDistance(lat1, lon1, lat2, lon2) {
-    const R = 6371; // نصف قطر الأرض بالكيلومتر
+    const R = 6371;
     const toRad = deg => (deg * Math.PI) / 180;
 
     const dLat = toRad(lat2 - lat1);
@@ -74,29 +69,28 @@ const Qibla = {
     const handleOrientation = (e) => {
       let heading = null;
 
-      // أجهزة iOS Safari
-      if (e.webkitCompassHeading !== undefined) {
+      if (e.webkitCompassHeading !== undefined && e.webkitCompassHeading !== null) {
         heading = e.webkitCompassHeading;
         this.hasCompassSensor = true;
-      } else if (e.alpha !== null) {
-        // أجهزة Android / Chrome (absolute orientation)
-        if (e.absolute) {
-          heading = 360 - e.alpha;
-          this.hasCompassSensor = true;
-        } else {
-          heading = 360 - e.alpha;
-        }
+      } else if (e.alpha !== null && e.alpha !== undefined) {
+        heading = 360 - e.alpha;
+        if (e.absolute) this.hasCompassSensor = true;
       }
 
-      if (heading !== null) {
-        this.deviceHeading = (heading + 360) % 360;
+      if (heading !== null && !isNaN(heading)) {
+        const target = (heading + 360) % 360;
+        // تنعيم أقصر مسار زاوي لمنع القفز عند 0/360
+        let delta = target - this.smoothHeading;
+        if (delta > 180) delta -= 360;
+        if (delta < -180) delta += 360;
+        this.smoothHeading = (this.smoothHeading + delta * 0.28 + 360) % 360;
+        this.deviceHeading = this.smoothHeading;
         this.updateCompassRotation();
       }
     };
 
     if (window.DeviceOrientationEvent) {
       if (typeof DeviceOrientationEvent.requestPermission === 'function') {
-        // تحتاج إذن المستخدم في iOS 13+
         const btnPerm = document.getElementById('btn-qibla-compass-perm');
         if (btnPerm) btnPerm.style.display = 'inline-flex';
       } else {
@@ -116,14 +110,15 @@ const Qibla = {
           if (btnPerm) btnPerm.style.display = 'none';
 
           window.addEventListener('deviceorientation', (e) => {
-            if (e.webkitCompassHeading) {
+            if (e.webkitCompassHeading !== undefined) {
+              this.hasCompassSensor = true;
               this.deviceHeading = e.webkitCompassHeading;
               this.updateCompassRotation();
             }
           });
-          App.showToast('تم تفعيل مستشعر البوصلة بنجاح!');
+          if (window.App) App.showToast('تم تفعيل مستشعر البوصلة بنجاح!');
         } else {
-          App.showToast('تم رفض إذن مستشعر البوصلة');
+          if (window.App) App.showToast('تم رفض إذن مستشعر البوصلة');
         }
       } catch (err) {
         console.error(err);
@@ -138,16 +133,13 @@ const Qibla = {
     const angleReadout = document.getElementById('qibla-current-angle');
 
     if (dial) {
-      // تدوير قرص البوصلة بحسب اتجاه الجهاز
       dial.style.transform = `rotate(${-this.deviceHeading}deg)`;
     }
 
     if (needle) {
-      // إبرة الكعبة تشير دائماً لزاوية القبلة بالنسبة للشمال
       const relativeAngle = (this.qiblaBearing - this.deviceHeading + 360) % 360;
       needle.style.transform = `rotate(${relativeAngle}deg)`;
 
-      // إذا كان الاتجاه قريباً من القبلة بنطاق ±4 درجات
       const diff = Math.abs(relativeAngle);
       const isAligned = diff < 4 || diff > 356;
 
@@ -156,9 +148,17 @@ const Qibla = {
         compassBox.classList.toggle('qibla-aligned', isAligned);
       }
 
+      if (isAligned && !this.wasAligned && window.App && App.currentSection === 'qibla') {
+        if (window.Sound) Sound.playQiblaAligned();
+        if (navigator.vibrate) {
+          try { navigator.vibrate(40); } catch (e) {}
+        }
+      }
+      this.wasAligned = isAligned;
+
       if (statusText) {
         if (isAligned) {
-          statusText.innerHTML = '<span class="status-aligned">أنت باتجاه القبلة الآن بالضبط! 🕋</span>';
+          statusText.innerHTML = '<span class="status-aligned">أنت باتجاه القبلة الآن بالضبط</span>';
         } else if (relativeAngle < 180) {
           statusText.textContent = `أدر جهازك لليمين بمقدار ${Math.round(relativeAngle)}°`;
         } else {
@@ -175,8 +175,9 @@ const Qibla = {
   updateUI() {
     const bearingEl = document.getElementById('qibla-bearing-val');
     const distEl = document.getElementById('qibla-distance-val');
-    const staticPointer = document.getElementById('qibla-static-pointer');
+    const needle = document.getElementById('qibla-kaaba-needle');
     const cityEl = document.getElementById('qibla-user-city');
+    const statusText = document.getElementById('qibla-alignment-status');
 
     const loc = Settings.get('lastLocation');
 
@@ -184,9 +185,12 @@ const Qibla = {
     if (distEl) distEl.textContent = `${this.distanceKm.toLocaleString('ar-SA')} كم`;
     if (cityEl && loc) cityEl.textContent = `${loc.city} (${loc.country})`;
 
-    // إذا لم تتوفر بوصلة المستشعر (مثل أجهزة الديسكتوب)، نوجه الإبرة مباشرة بزاوية القبلة المحسوبة
-    if (staticPointer) {
-      staticPointer.style.transform = `rotate(${this.qiblaBearing}deg)`;
+    // على أجهزة الحاسوب (بدون مستشعر)، توجيه ذراع الإبرة مباشرة إلى زاوية القبلة من الشمال
+    if (!this.hasCompassSensor && needle) {
+      needle.style.transform = `rotate(${this.qiblaBearing}deg)`;
+      if (statusText) {
+        statusText.textContent = `اتجاه الكعبة المشرفة بزاوية ${Math.round(this.qiblaBearing)}° من الشمال الجغرافي`;
+      }
     }
   },
 

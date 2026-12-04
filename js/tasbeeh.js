@@ -1,15 +1,23 @@
 /**
  * نُور القرآن | NOOR AL-QURAN
- * tasbeeh.js - السبحة الحقيقية المرئية التفاعلية الملكية مع فيزياء حركة الخرز، الأصوات، التراجع والاهتزاز
+ * tasbeeh.js - السبحة الحقيقية المرئية التفاعلية الملكية مع فيزياء حركة الخرز، الأصوات المخصصة، وضع تسابيح بعد الصلاة، والتراجع والاهتزاز
  */
 
 const Tasbeeh = {
   count: 0,
+  dailyCount: 0,
   target: 33, // 33, 100, 1000, 0 (مفتوح) أو مخصص
   currentDhikr: 'سبحان الله',
   currentStyle: 'classic', // 'classic' | 'wooden' | 'dark' | 'luxury' | 'minimal'
   totalBeads: 33,
   beadRotation: 0,
+  guidedMode: false,
+  guidedStep: 0,
+  guidedSequence: [
+    { dhikr: 'سبحان الله', target: 33 },
+    { dhikr: 'الحمد لله', target: 33 },
+    { dhikr: 'الله أكبر', target: 34 }
+  ],
 
   init() {
     this.loadState();
@@ -18,17 +26,24 @@ const Tasbeeh = {
     this.updateUI();
   },
 
+  getLocalDateKey() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  },
+
   loadState() {
     try {
       const savedCount = localStorage.getItem('noor_tasbeeh_count');
       const savedTarget = localStorage.getItem('noor_tasbeeh_target');
       const savedDhikr = localStorage.getItem('noor_tasbeeh_dhikr');
       const savedStyle = localStorage.getItem('noor_tasbeeh_style');
+      const savedDaily = localStorage.getItem(`noor_tasbeeh_daily_${this.getLocalDateKey()}`);
 
       if (savedCount !== null) this.count = parseInt(savedCount, 10) || 0;
       if (savedTarget !== null) this.target = parseInt(savedTarget, 10);
       if (savedDhikr) this.currentDhikr = savedDhikr;
       if (savedStyle) this.currentStyle = savedStyle;
+      if (savedDaily !== null) this.dailyCount = parseInt(savedDaily, 10) || 0;
     } catch (e) {
       console.warn(e);
     }
@@ -40,19 +55,17 @@ const Tasbeeh = {
       localStorage.setItem('noor_tasbeeh_target', this.target);
       localStorage.setItem('noor_tasbeeh_dhikr', this.currentDhikr);
       localStorage.setItem('noor_tasbeeh_style', this.currentStyle);
+      localStorage.setItem(`noor_tasbeeh_daily_${this.getLocalDateKey()}`, this.dailyCount);
     } catch (e) {
       console.warn(e);
     }
   },
 
-  /**
-   * بناء عقد حبات السبحة الدائرية (33 حبة مرئية مع الشواهد الفاخرة)
-   */
   renderBeadsRing() {
     const ringContainer = document.getElementById('tasbeeh-beads-track');
     if (!ringContainer) return;
 
-    const radius = 108; // نصف قطر مسار الحبات
+    const radius = 108;
     const centerX = 130;
     const centerY = 130;
     let beadsHtml = '';
@@ -61,8 +74,7 @@ const Tasbeeh = {
       const angle = (i * (360 / this.totalBeads) - 90) * (Math.PI / 180);
       const x = centerX + radius * Math.cos(angle);
       const y = centerY + radius * Math.sin(angle);
-      
-      // الشاهد (الفاصل) عند الحبة 0 و 11 و 22
+
       const isSeparator = i === 0 || i === 11 || i === 22;
       const beadClass = isSeparator ? 'tasbeeh-bead separator-bead' : 'tasbeeh-bead';
 
@@ -78,21 +90,17 @@ const Tasbeeh = {
     ringContainer.innerHTML = beadsHtml;
   },
 
-  /**
-   * احتساب تسبيحة واحدة عند النقر على أي مكان في السبحة أو الحبات
-   */
   increment(clickEvent = null) {
     this.count += 1;
+    this.dailyCount += 1;
     this.saveState();
 
-    // 1. تدوير عقد السبحة بمقدار حبة واحدة (حركة حقيقية مرئية للسبحة)
     this.beadRotation += (360 / this.totalBeads);
     const track = document.getElementById('tasbeeh-beads-track');
     if (track) {
       track.style.transform = `rotate(${this.beadRotation}deg)`;
     }
 
-    // تأرجح خفيف للشاهد والشرابة مع الحركة
     const minaret = document.querySelector('.tasbeeh-minaret-assembly');
     if (minaret) {
       minaret.classList.remove('minaret-sway');
@@ -100,30 +108,48 @@ const Tasbeeh = {
       minaret.classList.add('minaret-sway');
     }
 
-    // 2. تشغيل صوت نقرة الخرزة الطبيعية
+    const activeBeadIndex = this.count % this.totalBeads;
+    const isSeparator = activeBeadIndex === 0 || activeBeadIndex === 11 || activeBeadIndex === 22;
+
     if (window.Sound) {
-      Sound.playTasbeehBeadClick();
+      Sound.playTasbeehBeadClick(this.currentStyle, isSeparator);
     }
 
-    // 3. اهتزاز خفيف للأجهزة المدعومة
     if (window.Settings && Settings.get('tasbeehVibrate') && navigator.vibrate) {
-      try { navigator.vibrate(22); } catch(e) {}
+      try { navigator.vibrate(isSeparator ? 32 : 20); } catch (e) {}
     }
 
-    // 4. تأثير نبض العداد والتموج (Ripple) وذرات النور
     this.animateTapEffects(clickEvent);
 
-    // 5. تحقق من الوصول للهدف المحدد
-    if (this.target > 0 && this.count % this.target === 0) {
-      this.celebrateGoal();
+    if (this.guidedMode) {
+      const step = this.guidedSequence[this.guidedStep];
+      if (step && this.count >= step.target) {
+        this.celebrateGoal(true);
+        if (this.guidedStep < this.guidedSequence.length - 1) {
+          this.guidedStep++;
+          const nextStep = this.guidedSequence[this.guidedStep];
+          this.count = 0;
+          this.currentDhikr = nextStep.dhikr;
+          this.target = nextStep.target;
+          this.saveState();
+          if (window.App) App.showToast(`الانتقال تلقائياً إلى: ${nextStep.dhikr} (${nextStep.target})`, 3200);
+        } else {
+          this.guidedMode = false;
+          this.guidedStep = 0;
+          this.count = 0;
+          this.currentDhikr = 'لا إله إلا الله وحده لا شريك له';
+          this.target = 1;
+          this.saveState();
+          if (window.App) App.showToast('أتممت تسابيح بعد الصلاة (33 - 33 - 34) • اختم بـ لا إله إلا الله وحده لا شريك له', 5000);
+        }
+      }
+    } else if (this.target > 0 && this.count % this.target === 0) {
+      this.celebrateGoal(false);
     }
 
     this.updateUI();
   },
 
-  /**
-   * التراجع عن الضغطة الأخيرة (Undo)
-   */
   undo() {
     if (this.count <= 0) {
       if (window.App) App.showToast('العداد صفر بالفعل');
@@ -131,35 +157,31 @@ const Tasbeeh = {
     }
 
     this.count -= 1;
+    if (this.dailyCount > 0) this.dailyCount -= 1;
     this.beadRotation -= (360 / this.totalBeads);
     const track = document.getElementById('tasbeeh-beads-track');
     if (track) {
       track.style.transform = `rotate(${this.beadRotation}deg)`;
     }
 
-    if (window.Sound) {
-      Sound.playUIClick();
-    }
+    if (window.Sound) Sound.playUIClick();
 
     this.saveState();
     this.updateUI();
-    if (window.App) App.showToast('تم التراجع عن التسبيحة الأخيرة ↩️');
+    if (window.App) App.showToast('تم التراجع عن التسبيحة الأخيرة');
   },
 
-  celebrateGoal() {
+  celebrateGoal(isGuidedStep = false) {
     if (navigator.vibrate) {
-      try { navigator.vibrate([60, 80, 100]); } catch(e) {}
+      try { navigator.vibrate([60, 80, 100]); } catch (e) {}
     }
 
-    if (window.Sound) {
-      Sound.playGoalCelebration();
+    if (window.Sound) Sound.playGoalCelebration();
+
+    if (!isGuidedStep && window.App) {
+      App.showToast(`مبارك لك! أتممت دورة التسبيح (${this.target} تسبيحة) • تقبل الله طاعتكم`, 4500);
     }
 
-    if (window.App) {
-      App.showToast(`✨ مبارك لك! أتممت دورة التسبيح (${this.target} تسبيحة) • تقبل الله طاعتكم 🤲`, 4500);
-    }
-
-    // تأثير الاحتفال البصري على جهاز السبحة
     const device = document.getElementById('tasbeeh-main-device');
     const surface = document.getElementById('tasbeeh-click-surface');
     if (device) {
@@ -175,10 +197,10 @@ const Tasbeeh = {
   animateTapEffects(clickEvent) {
     const counterEl = document.getElementById('tasbeeh-counter-number');
     const surface = document.getElementById('tasbeeh-click-surface');
-    
+
     if (counterEl) {
       counterEl.classList.remove('counter-bounce');
-      void counterEl.offsetWidth; // force reflow
+      void counterEl.offsetWidth;
       counterEl.classList.add('counter-bounce');
     }
 
@@ -188,8 +210,7 @@ const Tasbeeh = {
       surface.classList.add('pulse-bead');
       setTimeout(() => surface.classList.remove('pulse-bead'), 220);
 
-      // تموج مائي ناعم (Ripple) عند موضع النقر
-      if (clickEvent) {
+      if (clickEvent && clickEvent.clientX) {
         const rect = surface.getBoundingClientRect();
         const x = clickEvent.clientX - rect.left;
         const y = clickEvent.clientY - rect.top;
@@ -207,25 +228,58 @@ const Tasbeeh = {
     this.count = 0;
     this.beadRotation = 0;
     const track = document.getElementById('tasbeeh-beads-track');
-    if (track) {
-      track.style.transform = 'rotate(0deg)';
-    }
+    if (track) track.style.transform = 'rotate(0deg)';
     this.saveState();
     this.updateUI();
+    if (window.Sound) Sound.playUIClick();
     if (window.App) App.showToast('تمت إعادة ضبط عداد السبحة');
+  },
+
+  toggleGuidedMode() {
+    this.guidedMode = !this.guidedMode;
+    if (this.guidedMode) {
+      this.guidedStep = 0;
+      this.count = 0;
+      this.currentDhikr = this.guidedSequence[0].dhikr;
+      this.target = this.guidedSequence[0].target;
+      this.beadRotation = 0;
+      const track = document.getElementById('tasbeeh-beads-track');
+      if (track) track.style.transform = 'rotate(0deg)';
+      this.saveState();
+      if (window.App) App.showToast('بدأ وضع تسابيح بعد الصلاة: سبحان الله (33) ← الحمد لله (33) ← الله أكبر (34)', 4200);
+    } else {
+      if (window.App) App.showToast('تم إيقاف وضع التتابع التلقائي');
+    }
+    this.updateUI();
   },
 
   setTarget(targetVal) {
     if (targetVal === 'custom') {
-      const input = prompt('أدخل هدف التسبيح المخصص الذي تريده:', '70');
-      if (input && !isNaN(parseInt(input, 10)) && parseInt(input, 10) > 0) {
-        this.target = parseInt(input, 10);
-      } else {
-        return;
+      if (window.App && typeof App.openDialog === 'function') {
+        App.openDialog({
+          title: 'تحديد هدف مخصص للتسبيح',
+          message: 'أدخل عدد التسبيحات المطلوب في هذه الدورة:',
+          inputMode: true,
+          inputType: 'number',
+          inputPlaceholder: 'مثال: 70 أو 500',
+          defaultValue: String(this.target > 0 ? this.target : 70),
+          confirmText: 'حفظ الهدف',
+          onConfirm: (val) => {
+            const parsed = parseInt(val, 10);
+            if (!isNaN(parsed) && parsed > 0) {
+              this.guidedMode = false;
+              this.target = parsed;
+              this.saveState();
+              this.updateUI();
+              App.showToast(`تم تحديد الهدف: ${this.target} تسبيحة`);
+            }
+          }
+        });
       }
-    } else {
-      this.target = parseInt(targetVal, 10);
+      return;
     }
+    this.guidedMode = false;
+    this.target = parseInt(targetVal, 10);
     this.saveState();
     this.updateUI();
     if (window.App) {
@@ -243,8 +297,7 @@ const Tasbeeh = {
     this.currentStyle = styleName;
     this.saveState();
     this.updateUI();
-    
-    // أنيميشن عند تغيير نوع السبحة
+
     const device = document.getElementById('tasbeeh-main-device');
     if (device) {
       device.classList.add('style-switch-anim');
@@ -254,16 +307,11 @@ const Tasbeeh = {
 
   updateUI() {
     const countEl = document.getElementById('tasbeeh-counter-number');
-    if (countEl) {
-      countEl.textContent = String(this.count).padStart(3, '0');
-    }
+    if (countEl) countEl.textContent = String(this.count).padStart(3, '0');
 
     const dhikrEl = document.getElementById('tasbeeh-current-dhikr-text');
-    if (dhikrEl) {
-      dhikrEl.textContent = this.currentDhikr;
-    }
+    if (dhikrEl) dhikrEl.textContent = this.currentDhikr;
 
-    // نسبة التقدم والمتبقي نحو الهدف
     const progressTextEl = document.getElementById('tasbeeh-progress-ratio');
     if (progressTextEl) {
       if (this.target > 0) {
@@ -276,10 +324,13 @@ const Tasbeeh = {
 
     const targetBadge = document.getElementById('tasbeeh-target-badge');
     if (targetBadge) {
-      targetBadge.textContent = this.target > 0 ? `الهدف: ${this.target}` : 'الهدف: مفتوح';
+      if (this.guidedMode) {
+        targetBadge.textContent = `بعد الصلاة (${this.guidedStep + 1}/3) • الهدف: ${this.target}`;
+      } else {
+        targetBadge.textContent = this.target > 0 ? `الهدف: ${this.target}` : 'الهدف: مفتوح';
+      }
     }
 
-    // دائرة الـ SVG Progress Ring
     const circle = document.getElementById('tasbeeh-progress-circle');
     if (circle) {
       const radius = circle.r.baseVal.value;
@@ -289,48 +340,48 @@ const Tasbeeh = {
       if (this.target > 0) {
         const fraction = (this.count % this.target) / this.target;
         const progress = (this.count > 0 && fraction === 0) ? 1 : fraction;
-        const offset = circumference - progress * circumference;
-        circle.style.strokeDashoffset = offset;
+        circle.style.strokeDashoffset = circumference - progress * circumference;
       } else {
         const progress = (this.count % 33) / 33;
-        const offset = circumference - progress * circumference;
-        circle.style.strokeDashoffset = offset;
+        circle.style.strokeDashoffset = circumference - progress * circumference;
       }
     }
 
-    // تطبيق نمط المظهر
     const container = document.getElementById('tasbeeh-main-device');
-    if (container) {
-      container.className = `tasbeeh-device style-${this.currentStyle}`;
-    }
+    if (container) container.className = `tasbeeh-device style-${this.currentStyle}`;
 
-    // تحديث أزرار الأنماط
     document.querySelectorAll('.btn-tasbeeh-style').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.style === this.currentStyle);
     });
 
-    // تحديث أزرار الأهداف
     document.querySelectorAll('.btn-tasbeeh-target').forEach(btn => {
       const targetVal = parseInt(btn.dataset.target, 10);
       if (btn.dataset.target === 'custom') {
-        btn.classList.toggle('active', this.target !== 33 && this.target !== 100 && this.target !== 1000 && this.target !== 0);
+        btn.classList.toggle('active', this.target !== 33 && this.target !== 100 && this.target !== 1000 && this.target !== 0 && !this.guidedMode);
       } else {
         btn.classList.toggle('active', targetVal === this.target);
       }
     });
 
-    // تحديث شريط الأذكار السريعة (Dhikr Pills)
+    const guidedBtn = document.getElementById('btn-tasbeeh-guided-mode');
+    if (guidedBtn) guidedBtn.classList.toggle('active', this.guidedMode);
+
     document.querySelectorAll('.btn-dhikr-pill').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.dhikr === this.currentDhikr);
     });
 
-    // القائمة المنسدلة
     const select = document.getElementById('tasbeeh-dhikr-select');
     if (select) {
+      const hasOption = Array.from(select.options).some(o => o.value === this.currentDhikr);
+      if (!hasOption) {
+        const opt = document.createElement('option');
+        opt.value = this.currentDhikr;
+        opt.textContent = this.currentDhikr;
+        select.insertBefore(opt, select.lastElementChild);
+      }
       select.value = this.currentDhikr;
     }
 
-    // تحديث كروت الإحصائيات
     const statTotal = document.getElementById('tasbeeh-stat-total');
     if (statTotal) statTotal.textContent = this.count;
 
@@ -341,13 +392,13 @@ const Tasbeeh = {
     }
 
     const statTarget = document.getElementById('tasbeeh-stat-target');
-    if (statTarget) {
-      statTarget.textContent = this.target > 0 ? this.target : 'مفتوح';
-    }
+    if (statTarget) statTarget.textContent = this.target > 0 ? this.target : 'مفتوح';
+
+    const statDaily = document.getElementById('tasbeeh-stat-daily');
+    if (statDaily) statDaily.textContent = this.dailyCount;
   },
 
   bindDOMEvents() {
-    // 1. جعل مساحة النقر تشمل الزر المركزي وعقد الحبات بالكامل
     const assembly = document.querySelector('.tasbeeh-visual-assembly');
     if (assembly) {
       assembly.addEventListener('click', (e) => {
@@ -369,7 +420,6 @@ const Tasbeeh = {
       });
     }
 
-    // زر إعادة الضبط
     const resetBtn = document.getElementById('btn-tasbeeh-reset');
     if (resetBtn) {
       resetBtn.addEventListener('click', (e) => {
@@ -378,7 +428,6 @@ const Tasbeeh = {
       });
     }
 
-    // زر التراجع عن آخر ضغطة
     const undoBtn = document.getElementById('btn-tasbeeh-undo');
     if (undoBtn) {
       undoBtn.addEventListener('click', (e) => {
@@ -387,7 +436,14 @@ const Tasbeeh = {
       });
     }
 
-    // أزرار أنماط السبحة
+    const guidedBtn = document.getElementById('btn-tasbeeh-guided-mode');
+    if (guidedBtn) {
+      guidedBtn.addEventListener('click', () => {
+        this.toggleGuidedMode();
+        if (window.Sound) Sound.playUIClick();
+      });
+    }
+
     document.querySelectorAll('.btn-tasbeeh-style').forEach(btn => {
       btn.addEventListener('click', () => {
         this.setStyle(btn.dataset.style);
@@ -395,7 +451,6 @@ const Tasbeeh = {
       });
     });
 
-    // أزرار أهداف التسبيح
     document.querySelectorAll('.btn-tasbeeh-target').forEach(btn => {
       btn.addEventListener('click', () => {
         this.setTarget(btn.dataset.target);
@@ -403,11 +458,11 @@ const Tasbeeh = {
       });
     });
 
-    // أزرار الأذكار السريعة (Dhikr Pills)
     document.querySelectorAll('.btn-dhikr-pill').forEach(btn => {
       btn.addEventListener('click', () => {
         const dhikr = btn.dataset.dhikr;
         if (dhikr) {
+          this.guidedMode = false;
           this.setDhikr(dhikr);
           if (window.Sound) Sound.playUIClick();
           if (window.App) App.showToast(`تم اختيار: ${dhikr}`);
@@ -415,29 +470,48 @@ const Tasbeeh = {
       });
     });
 
-    // اختيار الذكر من القائمة أو إضافة مخصص
     const dhikrSelect = document.getElementById('tasbeeh-dhikr-select');
     if (dhikrSelect) {
       dhikrSelect.addEventListener('change', (e) => {
         if (e.target.value === 'custom') {
-          const customPrompt = prompt('أدخل الذكر المخصص الذي تريد التسبيح به:');
-          if (customPrompt && customPrompt.trim()) {
-            this.setDhikr(customPrompt.trim());
+          if (window.App && typeof App.openDialog === 'function') {
+            App.openDialog({
+              title: 'إضافة ذكر مخصص',
+              message: 'اكتب الذكر الذي ترغب في التسبيح به:',
+              inputMode: true,
+              inputType: 'text',
+              inputPlaceholder: 'مثال: رَبِّ اغْفِرْ لِي وَتُبْ عَلَيَّ',
+              confirmText: 'اعتماد الذكر',
+              onConfirm: (customText) => {
+                if (customText && customText.trim()) {
+                  this.guidedMode = false;
+                  this.setDhikr(customText.trim());
+                } else {
+                  this.updateUI();
+                }
+              },
+              onCancel: () => this.updateUI()
+            });
           }
         } else {
+          this.guidedMode = false;
           this.setDhikr(e.target.value);
         }
         if (window.Sound) Sound.playUIClick();
       });
     }
 
-    // دعم اختصارات لوحة المفاتيح عند التواجد في قسم السبحة
     window.addEventListener('keydown', (e) => {
       if (window.App && App.currentSection === 'tasbeeh') {
+        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+        const openDialog = document.getElementById('noor-dialog-modal');
+        if (openDialog && openDialog.classList.contains('active')) return;
+
         if (e.code === 'Space') {
           e.preventDefault();
           this.increment();
         } else if (e.key === 'Backspace') {
+          e.preventDefault();
           this.undo();
         }
       }

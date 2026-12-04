@@ -73,28 +73,12 @@ const App = {
     Qibla.init();
     Atmosphere.init();
 
-    // تهيئة نظام تسجيل الدخول والمصادقة والمزامنة السحابية
-    if (window.Auth) {
-      await Auth.init();
-      Auth.onStateChange((event, user) => {
-        if (event === 'login') {
-          if (this.currentSection === 'login') {
-            this.navigateTo('profile');
-          }
-        } else if (event === 'logout') {
-          if (this.currentSection === 'profile') {
-            this.navigateTo('home');
-          }
-        }
-      });
-    }
-    if (window.Sync) {
-      Sync.init();
-    }
-
     this.setupScrollReveal();
     this.setupButtonRipples();
     this.setupCardMouseGlow();
+    this.setupScrollTopButton();
+    this.setupDialogModal();
+    this.renderDailyAyah();
     this.bindFooterHelpModals();
 
     // فحص عنوان الرابط إذا كان يحتوي على قسم محدد (Hash)
@@ -148,28 +132,10 @@ const App = {
   },
 
   navigateTo(sectionId, pushHistory = true) {
-    // حماية صفحة الملف الشخصي: تتطلب تسجيل الدخول
-    if (sectionId === 'profile' && (!window.Auth || !Auth.currentUser)) {
-      if (this.showToast) {
-        this.showToast('يرجى تسجيل الدخول للوصول إلى الملف الشخصي والمزامنة السحابية.');
-      }
-      return this.navigateTo('login', pushHistory);
-    }
-
-    // توجيه المستخدم المسجل بعيداً عن صفحة تسجيل الدخول إلى حسابه
-    if (sectionId === 'login' && window.Auth && Auth.currentUser) {
-      return this.navigateTo('profile', pushHistory);
-    }
-
     const targetSection = document.getElementById(`section-${sectionId}`);
     if (!targetSection) return;
 
     this.currentSection = sectionId;
-
-    // تحديث بيانات الملف الشخصي عند الدخول إليه
-    if (sectionId === 'profile' && window.Auth && typeof Auth.renderProfileView === 'function') {
-      Auth.renderProfileView();
-    }
 
     // إخفاء جميع الأقسام وإظهار القسم المطلوب مع Fade In
     document.querySelectorAll('.app-section').forEach(sec => {
@@ -377,17 +343,66 @@ const App = {
       });
     }
 
-    // سرعة التلاوة
+    // سرعة التلاوة والقارئ والتشغيل التلقائي وإعدادات المصحف
+    const quranViewModeSelect = document.getElementById('setting-quran-view-mode');
+    if (quranViewModeSelect) {
+      quranViewModeSelect.value = Settings.get('quranViewMode') || 'mushaf';
+      quranViewModeSelect.addEventListener('change', (e) => {
+        Settings.set('quranViewMode', e.target.value);
+        this.showToast('تم تحديث طريقة عرض المصحف');
+      });
+    }
+
+    const quranTafsirCheck = document.getElementById('setting-quran-tafsir-enabled');
+    if (quranTafsirCheck) {
+      quranTafsirCheck.checked = Settings.get('quranTafsirEnabled') !== false;
+      quranTafsirCheck.addEventListener('change', (e) => {
+        Settings.set('quranTafsirEnabled', e.target.checked);
+        if (window.Quran && Quran.currentView === 'reader' && Quran.readingMode === 'verses') {
+          Quran.loadVersesList(Quran.currentSurah);
+        }
+      });
+    }
+
+    const quranTransCheck = document.getElementById('setting-quran-translation-enabled');
+    if (quranTransCheck) {
+      quranTransCheck.checked = !!Settings.get('quranTranslationEnabled');
+      quranTransCheck.addEventListener('change', (e) => {
+        Settings.set('quranTranslationEnabled', e.target.checked);
+        if (window.Quran && Quran.currentView === 'reader' && Quran.readingMode === 'verses') {
+          Quran.loadVersesList(Quran.currentSurah);
+        }
+      });
+    }
+
+    const defaultReciterSelect = document.getElementById('setting-default-reciter');
+    if (defaultReciterSelect) {
+      const normalized = window.Quran ? Quran.normalizeReciterId(Settings.get('defaultReciter')) : (Settings.get('defaultReciter') || 'afs');
+      defaultReciterSelect.value = normalized;
+      defaultReciterSelect.addEventListener('change', (e) => {
+        Settings.set('defaultReciter', e.target.value);
+        this.showToast('تم تحديث القارئ الافتراضي');
+      });
+    }
+
+    const audioAutoplayCheck = document.getElementById('setting-audio-autoplay');
+    if (audioAutoplayCheck) {
+      audioAutoplayCheck.checked = Settings.get('audioAutoplay') !== false;
+      audioAutoplayCheck.addEventListener('change', (e) => {
+        Settings.set('audioAutoplay', e.target.checked);
+      });
+    }
+
     const speedSelect = document.getElementById('setting-playback-speed');
     if (speedSelect) {
-      speedSelect.value = Settings.get('playbackSpeed');
+      speedSelect.value = String(Settings.get('playbackSpeed') || 1);
       speedSelect.addEventListener('change', (e) => {
         Settings.set('playbackSpeed', parseFloat(e.target.value));
         if (window.Quran) Quran.setSpeed(e.target.value);
       });
     }
 
-    // عناصر التحكم بالصوت العام والمطر
+    // عناصر التحكم بالصوت العام والمطر والأجواء الصوتية
     document.querySelectorAll('.btn-master-mute-toggle').forEach(btn => {
       btn.addEventListener('click', (e) => {
         e.preventDefault();
@@ -413,15 +428,26 @@ const App = {
 
     const rainSoundCheck = document.getElementById('setting-rain-sound');
     if (rainSoundCheck) {
-      rainSoundCheck.checked = window.Sound ? Sound.isRainPlaying : false;
-      rainSoundCheck.addEventListener('change', () => {
-        if (window.Sound) Sound.toggleRainSound();
+      rainSoundCheck.checked = window.Sound ? (Sound.isRainPlaying && !Sound.isMuted) : false;
+      rainSoundCheck.addEventListener('change', (e) => {
+        if (window.Sound) Sound.toggleRainSound(e.target.checked);
+      });
+    }
+
+    const ambientTypeSelect = document.getElementById('setting-ambient-type');
+    if (ambientTypeSelect) {
+      ambientTypeSelect.value = window.Sound ? Sound.ambientType : 'rain';
+      ambientTypeSelect.addEventListener('change', (e) => {
+        if (window.Sound) {
+          Sound.setAmbientType(e.target.value);
+          this.showToast('تم تغيير الخلفية الصوتية الروحانية');
+        }
       });
     }
 
     const rainVolSlider = document.getElementById('setting-rain-volume');
     if (rainVolSlider) {
-      rainVolSlider.value = window.Sound ? Sound.rainVolume : 0.45;
+      rainVolSlider.value = window.Sound ? Sound.rainVolume : 0.35;
       rainVolSlider.addEventListener('input', (e) => {
         if (window.Sound) Sound.setRainVolume(e.target.value);
       });
@@ -431,7 +457,7 @@ const App = {
     if (uiSoundCheck) {
       uiSoundCheck.checked = window.Sound ? Sound.uiVolume > 0 : true;
       uiSoundCheck.addEventListener('change', (e) => {
-        if (window.Sound) Sound.uiVolume = e.target.checked ? 0.5 : 0;
+        if (window.Sound) Sound.setUISoundEnabled(e.target.checked);
       });
     }
 
@@ -439,7 +465,63 @@ const App = {
     if (pageTurnCheck) {
       pageTurnCheck.checked = window.Sound ? Sound.pageTurnVolume > 0 : true;
       pageTurnCheck.addEventListener('change', (e) => {
-        if (window.Sound) Sound.pageTurnVolume = e.target.checked ? 0.4 : 0;
+        if (window.Sound) Sound.setPageTurnSoundEnabled(e.target.checked);
+      });
+    }
+
+    // طريقة الحساب من الإعدادات ومزامنتها مع قسم الصلاة
+    const settingCalcMethod = document.getElementById('setting-calc-method-select');
+    if (settingCalcMethod) {
+      settingCalcMethod.value = String(Settings.get('calculationMethod') || 3);
+      settingCalcMethod.addEventListener('change', (e) => {
+        const m = parseInt(e.target.value, 10);
+        Settings.set('calculationMethod', m);
+        const prayerMethod = document.getElementById('prayer-calc-method-select');
+        if (prayerMethod) prayerMethod.value = String(m);
+        if (window.Prayer) Prayer.loadPrayerTimes();
+        this.showToast('تم تحديث طريقة حساب مواقيت الصلاة');
+      });
+    }
+
+    // تنبيهات الأذكار وآية اليوم
+    const morningNotifCheck = document.getElementById('setting-morning-adhkar-notif');
+    if (morningNotifCheck) {
+      morningNotifCheck.checked = Settings.get('morningAdhkarNotif') !== false;
+      morningNotifCheck.addEventListener('change', (e) => {
+        Settings.set('morningAdhkarNotif', e.target.checked);
+      });
+    }
+
+    const eveningNotifCheck = document.getElementById('setting-evening-adhkar-notif');
+    if (eveningNotifCheck) {
+      eveningNotifCheck.checked = Settings.get('eveningAdhkarNotif') !== false;
+      eveningNotifCheck.addEventListener('change', (e) => {
+        Settings.set('eveningAdhkarNotif', e.target.checked);
+      });
+    }
+
+    const dailyAyahCheck = document.getElementById('setting-daily-ayah-notif');
+    if (dailyAyahCheck) {
+      dailyAyahCheck.checked = Settings.get('dailyAyahNotif') !== false;
+      dailyAyahCheck.addEventListener('change', (e) => {
+        Settings.set('dailyAyahNotif', e.target.checked);
+        this.renderDailyAyah();
+      });
+    }
+
+    const btnTestMuezzinSettings = document.getElementById('btn-test-muezzin-settings');
+    if (btnTestMuezzinSettings) {
+      btnTestMuezzinSettings.addEventListener('click', () => {
+        if (!window.Prayer) return;
+        if (Prayer.adhanAudio && !Prayer.adhanAudio.paused) {
+          Prayer.stopAdhan();
+          btnTestMuezzinSettings.textContent = 'تجربة';
+        } else {
+          Prayer.isTestingAdhan = true;
+          Prayer.playAdhan();
+          Prayer.updateTestAdhanBtnText();
+          btnTestMuezzinSettings.textContent = 'إيقاف';
+        }
       });
     }
 
@@ -523,6 +605,138 @@ const App = {
     const headerLangSelect = document.getElementById('header-lang-select');
     if (headerLangSelect) {
       headerLangSelect.addEventListener('change', (e) => handleLangChange(e.target.value));
+    }
+  },
+
+  setupScrollTopButton() {
+    const btn = document.getElementById('btn-scroll-top');
+    if (!btn) return;
+    window.addEventListener('scroll', () => {
+      btn.classList.toggle('visible', window.scrollY > 360);
+    }, { passive: true });
+    btn.addEventListener('click', () => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (window.Sound) Sound.playUIClick();
+    });
+  },
+
+  setupDialogModal() {
+    this._dialogState = null;
+    const modal = document.getElementById('noor-dialog-modal');
+    const btnClose = document.getElementById('noor-dialog-close');
+    const btnCancel = document.getElementById('noor-dialog-cancel');
+    const btnConfirm = document.getElementById('noor-dialog-confirm');
+    const inputEl = document.getElementById('noor-dialog-input');
+
+    const close = (confirmed = false) => {
+      if (!modal) return;
+      modal.classList.remove('active');
+      const state = this._dialogState;
+      this._dialogState = null;
+      if (state) {
+        if (confirmed && typeof state.onConfirm === 'function') {
+          state.onConfirm(state.inputMode && inputEl ? inputEl.value : true);
+        } else if (!confirmed && typeof state.onCancel === 'function') {
+          state.onCancel();
+        }
+      }
+    };
+
+    if (btnClose) btnClose.addEventListener('click', () => close(false));
+    if (btnCancel) btnCancel.addEventListener('click', () => close(false));
+    if (btnConfirm) btnConfirm.addEventListener('click', () => close(true));
+    if (modal) {
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) close(false);
+      });
+    }
+    if (inputEl) {
+      inputEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          close(true);
+        }
+      });
+    }
+  },
+
+  openDialog({ title, message, inputMode = false, inputType = 'text', inputPlaceholder = '', defaultValue = '', confirmText = 'تأكيد', isDanger = false, onConfirm, onCancel }) {
+    const modal = document.getElementById('noor-dialog-modal');
+    const titleEl = document.getElementById('noor-dialog-title');
+    const msgEl = document.getElementById('noor-dialog-message');
+    const inputEl = document.getElementById('noor-dialog-input');
+    const confirmBtn = document.getElementById('noor-dialog-confirm');
+
+    if (!modal) return;
+
+    this._dialogState = { inputMode, onConfirm, onCancel };
+    if (titleEl) titleEl.textContent = title || 'تأكيد';
+    if (msgEl) msgEl.textContent = message || '';
+    if (inputEl) {
+      inputEl.style.display = inputMode ? 'block' : 'none';
+      inputEl.type = inputType;
+      inputEl.placeholder = inputPlaceholder;
+      inputEl.value = defaultValue;
+    }
+    if (confirmBtn) {
+      confirmBtn.textContent = confirmText;
+      confirmBtn.style.background = isDanger ? '#dc2626' : '';
+      confirmBtn.style.borderColor = isDanger ? '#dc2626' : '';
+    }
+
+    modal.classList.add('active');
+    if (inputMode && inputEl) {
+      setTimeout(() => inputEl.focus(), 80);
+    }
+  },
+
+  renderDailyAyah() {
+    const container = document.getElementById('home-daily-ayah-section');
+    if (!container) return;
+
+    const enabled = window.Settings ? Settings.get('dailyAyahNotif') !== false : true;
+    container.style.display = enabled ? 'block' : 'none';
+    if (!enabled) return;
+
+    const verses = [
+      { surah: 94, ayah: 5, page: 596, surahName: 'الشرح', text: 'فَإِنَّ مَعَ الْعُسْرِ يُسْرًا ۝ إِنَّ مَعَ الْعُسْرِ يُسْرًا', reflection: 'بشارة ربانية مؤكدة بأن الفرج واليسر يصاحبان الشدة ولا يغلب عسرٌ يسرين.' },
+      { surah: 2, ayah: 286, page: 49, surahName: 'البقرة', text: 'لَا يُكَلِّفُ اللَّهُ نَفْسًا إِلَّا وُسْعَهَا', reflection: 'رحمة الله بعباده؛ فما أتاك الله من تكليف أو ابتلاء إلا وقد جعل في قلبك قدرة على تحمله.' },
+      { surah: 13, ayah: 28, page: 252, surahName: 'الرعد', text: 'أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ', reflection: 'السكينة الحقيقية لا تُشترى ولا تُستجلب إلا بصلتك بالله ودوام ذكره.' },
+      { surah: 2, ayah: 152, page: 23, surahName: 'البقرة', text: 'فَاذْكُرُونِي أَذْكُرْكُمْ وَاشْكُرُوا لِي وَلَا تَكْفُرُونِ', reflection: 'أعظم شرف للعبد أن يذكره ملك الملوك في الملأ الأعلى كلما لهج لسانه بذكره.' },
+      { surah: 39, ayah: 53, page: 464, surahName: 'الزمر', text: 'قُلْ يَا عِبَادِيَ الَّذِينَ أَسْرَفُوا عَلَىٰ أَنفُسِهِمْ لَا تَقْنَطُوا مِن رَّحْمَةِ اللَّهِ', reflection: 'باب التوبة مفتوح دائماً؛ مهما عظمت الذنوب فإن رحمة الله أوسع وأعظم.' },
+      { surah: 65, ayah: 3, page: 558, surahName: 'الطلاق', text: 'وَمَن يَتَوَكَّلْ عَلَى اللَّهِ فَهُوَ حَسْبُهُ', reflection: 'من فوّض أمره إلى الله بصدق كفاه همّه ويسّر له ما عجزت عنه الأسباب.' },
+      { surah: 40, ayah: 60, page: 474, surahName: 'غافر', text: 'وَقَالَ رَبُّكُمُ ادْعُونِي أَسْتَجِبْ لَكُمْ', reflection: 'وعدٌ صريح بالإجابة لمن أقبل على الله بالدعاء بقلب حاضر ويقين صادق.' }
+    ];
+
+    const now = new Date();
+    const dayIndex = (now.getFullYear() * 366 + now.getMonth() * 31 + now.getDate()) % verses.length;
+    const item = verses[dayIndex];
+
+    const textEl = document.getElementById('daily-ayah-text');
+    const refEl = document.getElementById('daily-ayah-ref');
+    const reflEl = document.getElementById('daily-ayah-reflection');
+    const btnListen = document.getElementById('btn-daily-ayah-listen');
+    const btnOpen = document.getElementById('btn-daily-ayah-open');
+
+    if (textEl) textEl.textContent = `﴿${item.text}﴾`;
+    if (refEl) refEl.textContent = `سورة ${item.surahName} — الآية ${item.ayah}`;
+    if (reflEl) reflEl.textContent = item.reflection;
+
+    if (btnListen) {
+      btnListen.onclick = () => {
+        if (window.Quran) {
+          Quran.playAyahAudio(item.surah, item.ayah);
+          App.showToast(`جاري تلاوة آية اليوم من سورة ${item.surahName}`);
+        }
+      };
+    }
+    if (btnOpen) {
+      btnOpen.onclick = () => {
+        App.navigateTo('quran');
+        if (window.Quran) {
+          Quran.openReader({ surahNumber: item.surah, ayahNumber: item.ayah, pageNumber: item.page });
+        }
+      };
     }
   },
 

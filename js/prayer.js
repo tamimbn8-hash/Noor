@@ -62,7 +62,12 @@ const Prayer = {
 
   setupAdhanAudio() {
     const vol = Settings.get('adhanVolume') !== undefined ? Settings.get('adhanVolume') : 1.0;
-    this.adhanAudio.volume = vol;
+    const master = window.Sound ? Sound.masterVolume : 1.0;
+    this.adhanAudio.volume = Math.max(0, Math.min(1, vol * master));
+    this.adhanAudio.muted = window.Sound ? Sound.isMuted : false;
+
+    const slider = document.getElementById('prayer-adhan-volume-slider');
+    if (slider) slider.value = vol;
     
     // فك حظر تشغيل الصوت مسبقاً بمجرد أي نقرة أو لمس من المستخدم للموقع لضمان عمل الأذان
     const unlockAudio = () => {
@@ -83,6 +88,7 @@ const Prayer = {
       this.showAdhanBanner(false);
       this.isTestingAdhan = false;
       this.updateTestAdhanBtnText();
+      if (window.Sound) Sound.onExternalAudioStop('adhan');
     });
 
     this.adhanAudio.addEventListener('error', (e) => {
@@ -90,6 +96,7 @@ const Prayer = {
       this.showAdhanBanner(false);
       this.isTestingAdhan = false;
       this.updateTestAdhanBtnText();
+      if (window.Sound) Sound.onExternalAudioStop('adhan');
     });
   },
 
@@ -352,26 +359,40 @@ const Prayer = {
       return { ...p, minutes: h * 60 + m };
     });
 
-    let next = prayersWithMins.find(p => p.minutes > currentMinutes || (p.minutes === currentMinutes && currentSeconds === 0));
+    let nextIndex = prayersWithMins.findIndex(p => p.minutes > currentMinutes || (p.minutes === currentMinutes && currentSeconds === 0));
     let isNextTomorrow = false;
 
-    if (!next) {
-      next = prayersWithMins[0];
+    if (nextIndex === -1) {
+      nextIndex = 0;
       isNextTomorrow = true;
     }
+
+    const next = prayersWithMins[nextIndex];
+    const prevIndex = (nextIndex - 1 + prayersWithMins.length) % prayersWithMins.length;
+    const prev = prayersWithMins[prevIndex];
 
     this.nextPrayer = next;
 
     let diffSecs = 0;
+    let totalSpanSecs = 1;
     if (!isNextTomorrow) {
       const targetSecs = next.minutes * 60;
       const nowTotalSecs = currentMinutes * 60 + currentSeconds;
       diffSecs = targetSecs - nowTotalSecs;
+      const prevSecs = (nextIndex === 0) ? (prev.minutes - 24 * 60) * 60 : prev.minutes * 60;
+      totalSpanSecs = Math.max(1, targetSecs - prevSecs);
     } else {
       const remainingToday = (24 * 60 - currentMinutes) * 60 - currentSeconds;
       const tomorrowSecs = next.minutes * 60;
       diffSecs = remainingToday + tomorrowSecs;
+      totalSpanSecs = Math.max(1, (24 * 60 - prev.minutes) * 60 + tomorrowSecs);
     }
+
+    const elapsedPct = Math.max(0, Math.min(100, Math.round(((totalSpanSecs - diffSecs) / totalSpanSecs) * 100)));
+    const progressFill = document.getElementById('prayer-cycle-progress-fill');
+    const progressText = document.getElementById('prayer-cycle-progress-text');
+    if (progressFill) progressFill.style.width = `${elapsedPct}%`;
+    if (progressText) progressText.textContent = `انقضى ${elapsedPct}% من وقت ${prev.name}`;
 
     const hrs = Math.floor(diffSecs / 3600);
     const mins = Math.floor((diffSecs % 3600) / 60);
@@ -379,7 +400,6 @@ const Prayer = {
     const formattedTimer = `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 
     const nextNameEl = document.getElementById('prayer-next-name');
-    const timerEl = document.getElementById('prayer-countdown-timer');
     const headerBadgeName = document.getElementById('header-prayer-name');
     const headerBadgeTimer = document.getElementById('header-prayer-time');
 
@@ -394,9 +414,12 @@ const Prayer = {
     document.querySelectorAll('.prayer-card').forEach(c => c.classList.remove('is-next', 'is-current'));
     const nextCard = document.getElementById(`prayer-card-${next.key.toLowerCase()}`);
     if (nextCard) nextCard.classList.add('is-next');
+    const currentCard = document.getElementById(`prayer-card-${prev.key.toLowerCase()}`);
+    if (currentCard && prev.key !== next.key) currentCard.classList.add('is-current');
 
     // فحص دقيق وشامل لأوقات الصلوات لمنع فوات الأذان في الخلفية أو عند قفل الشاشة
     this.checkPrayerTriggers(now, prayersWithMins);
+    this.checkAdhkarReminders(now, prayersWithMins);
   },
 
   /**
@@ -534,6 +557,35 @@ const Prayer = {
     }
   },
 
+  checkAdhkarReminders(now, prayersWithMins) {
+    if (!window.Settings || !prayersWithMins) return;
+    const y = now.getFullYear();
+    const m = now.getMonth() + 1;
+    const d = now.getDate();
+    const curMins = now.getHours() * 60 + now.getMinutes();
+
+    const sunrise = prayersWithMins.find(p => p.key === 'Sunrise');
+    const asr = prayersWithMins.find(p => p.key === 'Asr');
+
+    if (Settings.get('morningAdhkarNotif') && sunrise && curMins >= sunrise.minutes + 15 && curMins <= sunrise.minutes + 30) {
+      const key = `noor_adhkar_notif_morning_${y}_${m}_${d}`;
+      if (!localStorage.getItem(key)) {
+        localStorage.setItem(key, 'true');
+        if (window.App) App.showToast('طاب صباحك بذكر الله — حان وقت أذكار الصباح المباركة', 4500);
+        this.sendNotification('نُور القرآن — أذكار الصباح', 'حان وقت أذكار الصباح المباركة، ابدأ يومك بالحصن الحصين.', 'adhkar-morning');
+      }
+    }
+
+    if (Settings.get('eveningAdhkarNotif') && asr && curMins >= asr.minutes + 20 && curMins <= asr.minutes + 35) {
+      const key = `noor_adhkar_notif_evening_${y}_${m}_${d}`;
+      if (!localStorage.getItem(key)) {
+        localStorage.setItem(key, 'true');
+        if (window.App) App.showToast('طاب مساؤك بذكر الله — حان وقت أذكار المساء المباركة', 4500);
+        this.sendNotification('نُور القرآن — أذكار المساء', 'حان وقت أذكار المساء المباركة، نسأل الله الحفظ والسكينة.', 'adhkar-evening');
+      }
+    }
+  },
+
   triggerAdhan(prayerObj) {
     this.adhanTriggeredFor = prayerObj.key;
 
@@ -566,11 +618,15 @@ const Prayer = {
   },
 
   playAdhan() {
+    if (window.Sound) Sound.onExternalAudioStart('adhan');
+
     const muezzin = Settings.get('muezzin') || 'muezzin1';
-    const audioSrc = muezzin === 'muezzin2' ? 'assets/audio/adhan2.mp3' : 'assets/audio/adhan1.mp3';
+    const audioSrc = (muezzin === 'muezzin2' || muezzin === 'muezzin3') ? 'assets/audio/adhan2.mp3' : 'assets/audio/adhan1.mp3';
     
     const vol = Settings.get('adhanVolume') !== undefined ? Settings.get('adhanVolume') : 1.0;
-    this.adhanAudio.volume = vol;
+    const master = window.Sound ? Sound.masterVolume : 1.0;
+    this.adhanAudio.volume = Math.max(0, Math.min(1, vol * master));
+    this.adhanAudio.muted = window.Sound ? Sound.isMuted : false;
     
     if (this.adhanAudio.src !== audioSrc && !this.adhanAudio.src.endsWith(audioSrc)) {
       this.adhanAudio.src = audioSrc;
@@ -602,6 +658,7 @@ const Prayer = {
     this.showAdhanBanner(false);
     this.isTestingAdhan = false;
     this.updateTestAdhanBtnText();
+    if (window.Sound) Sound.onExternalAudioStop('adhan');
   },
 
   showAdhanBanner(show) {
@@ -626,8 +683,15 @@ const Prayer = {
 
   setAdhanVolume(vol) {
     const v = Math.max(0, Math.min(1, parseFloat(vol)));
-    this.adhanAudio.volume = v;
-    Settings.set('adhanVolume', v);
+    const master = window.Sound ? Sound.masterVolume : 1.0;
+    this.adhanAudio.volume = Math.max(0, Math.min(1, v * master));
+    if (Settings.state.adhanVolume !== v) {
+      Settings.set('adhanVolume', v);
+    }
+    const prayerSlider = document.getElementById('prayer-adhan-volume-slider');
+    const settingSlider = document.getElementById('setting-adhan-volume');
+    if (prayerSlider && parseFloat(prayerSlider.value) !== v) prayerSlider.value = v;
+    if (settingSlider && parseFloat(settingSlider.value) !== v) settingSlider.value = v;
   },
 
   updateTestAdhanBtnText() {
@@ -790,8 +854,10 @@ const Prayer = {
     const methodSelect = document.getElementById('prayer-calc-method-select');
     if (methodSelect) {
       methodSelect.addEventListener('change', (e) => {
-        const m = parseInt(e.target.value);
+        const m = parseInt(e.target.value, 10);
         Settings.set('calculationMethod', m);
+        const settingMethod = document.getElementById('setting-calc-method-select');
+        if (settingMethod) settingMethod.value = String(m);
         this.loadPrayerTimes();
         App.showToast('تم تحديث طريقة الحساب الفلكي لمواقيت الصلاة');
       });

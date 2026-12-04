@@ -1,6 +1,6 @@
 /**
  * نُور القرآن | NOOR AL-QURAN
- * atmosphere.js - محرك الأجواء الروحانية التفاعلي (السماء المرصعة بالنجوم، المطر الحي، والهلال)
+ * atmosphere.js - محرك الأجواء الروحانية التفاعلي (السماء المرصعة بالنجوم، الشهب الهادئة، المطر الحي، والهلال)
  */
 
 const Atmosphere = {
@@ -8,16 +8,23 @@ const Atmosphere = {
   ctx: null,
   width: 0,
   height: 0,
+  dpr: 1,
   mode: 'both', // 'both' | 'stars' | 'rain' | 'clear'
   stars: [],
+  shootingStars: [],
   raindrops: [],
   splashes: [],
   animationFrameId: null,
   isReducedMotion: false,
   isPaused: false,
+  starsOpacity: 1,
+  rainOpacity: 1,
+  nextShootingStarAt: 0,
 
   init() {
     this.mode = localStorage.getItem('noor_ambiance_mode') || 'both';
+    this.starsOpacity = (this.mode === 'both' || this.mode === 'stars') ? 1 : 0;
+    this.rainOpacity = (this.mode === 'both' || this.mode === 'rain') ? 1 : 0;
     this.checkReducedMotion();
     this.createCanvas();
     this.initParticles();
@@ -54,41 +61,40 @@ const Atmosphere = {
   },
 
   resize() {
-    if (!this.canvas) return;
+    if (!this.canvas || !this.ctx) return;
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.width = window.innerWidth;
     this.height = window.innerHeight;
-    this.canvas.width = this.width;
-    this.canvas.height = this.height;
+    this.canvas.width = Math.floor(this.width * this.dpr);
+    this.canvas.height = Math.floor(this.height * this.dpr);
+    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.initParticles();
   },
 
   initParticles() {
     const isMobile = this.width < 768;
-    
-    // 1. النجوم - كثافة غنية، أحجام متنوعة، ولمعان حقيقي، مع تدرج سرعات (Parallax)
-    const starCount = isMobile ? 65 : 150;
+
+    // 1. النجوم - طبقات عمق متعددة وتدرجات دافئة
+    const starCount = isMobile ? 65 : 155;
     this.stars = [];
     for (let i = 0; i < starCount; i++) {
       const tier = Math.random();
       let size, speedY, baseAlpha, isBright;
-      
-      if (tier < 0.45) {
-        // نجوم بعيدة صغيرة وهادئة
-        size = Math.random() * 0.7 + 0.8;
-        speedY = Math.random() * 0.12 + 0.08;
-        baseAlpha = Math.random() * 0.35 + 0.3;
+
+      if (tier < 0.48) {
+        size = Math.random() * 0.7 + 0.75;
+        speedY = Math.random() * 0.1 + 0.06;
+        baseAlpha = Math.random() * 0.35 + 0.28;
         isBright = false;
-      } else if (tier < 0.82) {
-        // نجوم متوسطة ذات بريق أوضح
-        size = Math.random() * 1.1 + 1.4;
-        speedY = Math.random() * 0.18 + 0.14;
-        baseAlpha = Math.random() * 0.3 + 0.6;
+      } else if (tier < 0.84) {
+        size = Math.random() * 1.05 + 1.3;
+        speedY = Math.random() * 0.16 + 0.12;
+        baseAlpha = Math.random() * 0.3 + 0.55;
         isBright = false;
       } else {
-        // نجوم أمامية مضيئة وساطعة مع هالة ضوئية خفيفة
-        size = Math.random() * 1.4 + 2.4;
-        speedY = Math.random() * 0.24 + 0.2;
-        baseAlpha = Math.random() * 0.2 + 0.8;
+        size = Math.random() * 1.3 + 2.2;
+        speedY = Math.random() * 0.22 + 0.16;
+        baseAlpha = Math.random() * 0.2 + 0.78;
         isBright = true;
       }
 
@@ -97,54 +103,53 @@ const Atmosphere = {
         y: Math.random() * this.height,
         size,
         speedY,
-        speedX: (Math.random() - 0.5) * 0.07,
+        speedX: (Math.random() - 0.5) * 0.06,
         baseAlpha,
-        twinkleSpeed: Math.random() * 0.03 + 0.015,
+        twinkleSpeed: Math.random() * 0.025 + 0.014,
         twinkleOffset: Math.random() * Math.PI * 2,
         isBright,
         hasCross: isBright && Math.random() > 0.35
       });
     }
 
-    // 2. قطرات المطر - هادئة ولطيفة وروحانية (رذاذ ومطر خفيف يبعث على السكينة)
-    const rainCount = isMobile ? 28 : 65;
+    // 2. قطرات المطر الروحانية
+    const rainCount = isMobile ? 30 : 70;
     this.raindrops = [];
     for (let i = 0; i < rainCount; i++) {
       const depth = Math.random();
       let length, speedY, width, alpha;
 
       if (depth < 0.55) {
-        // رذاذ ومطر خفيف جداً بعيد
         length = Math.random() * 8 + 10;
         speedY = Math.random() * 2 + 4.0;
-        width = 0.8;
-        alpha = Math.random() * 0.10 + 0.10;
+        width = 0.75;
+        alpha = Math.random() * 0.09 + 0.09;
       } else if (depth < 0.85) {
-        // قطرات متوسطة هادئة
         length = Math.random() * 10 + 14;
         speedY = Math.random() * 2.5 + 5.5;
-        width = 1.0;
-        alpha = Math.random() * 0.12 + 0.18;
+        width = 0.95;
+        alpha = Math.random() * 0.11 + 0.17;
       } else {
-        // قطرات أمامية ناعمة ومنسابة بهدوء
-        length = Math.random() * 12 + 18;
-        speedY = Math.random() * 3 + 7.0;
+        length = Math.random() * 12 + 19;
+        speedY = Math.random() * 3 + 7.2;
         width = 1.25;
-        alpha = Math.random() * 0.12 + 0.25;
+        alpha = Math.random() * 0.12 + 0.24;
       }
 
       this.raindrops.push({
-        x: Math.random() * (this.width + 120) - 60,
+        x: Math.random() * (this.width + 140) - 70,
         y: Math.random() * this.height,
         length,
         speedY,
         width,
         alpha,
-        slant: 0.10 // ميلان خفيف بانسيابية طبيعية
+        slant: 0.11
       });
     }
 
     this.splashes = [];
+    this.shootingStars = [];
+    this.nextShootingStarAt = performance.now() + 4500 + Math.random() * 6000;
   },
 
   syncButtonStates() {
@@ -158,11 +163,8 @@ const Atmosphere = {
     localStorage.setItem('noor_ambiance_mode', newMode);
     this.syncButtonStates();
 
-    if (this.mode === 'clear') {
-      this.clearCanvas();
-      if (window.Sound && Sound.isRainPlaying) {
-        Sound.stopRainSound(false);
-      }
+    if (this.mode === 'clear' && window.Sound && Sound.isRainPlaying) {
+      Sound.stopRainSound(false);
     }
   },
 
@@ -173,7 +175,7 @@ const Atmosphere = {
     }
 
     const render = (time) => {
-      if (!this.isPaused && this.mode !== 'clear') {
+      if (!this.isPaused) {
         this.updateAndDraw(time);
       }
       this.animationFrameId = requestAnimationFrame(render);
@@ -196,29 +198,59 @@ const Atmosphere = {
     }
   },
 
+  spawnShootingStar() {
+    const startX = Math.random() * this.width * 0.75 + this.width * 0.15;
+    const startY = Math.random() * this.height * 0.35 + 20;
+    const angle = (Math.PI * 0.68) + (Math.random() - 0.5) * 0.22;
+    const speed = 7 + Math.random() * 4.5;
+
+    this.shootingStars.push({
+      x: startX,
+      y: startY,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      length: 55 + Math.random() * 45,
+      alpha: 0.95,
+      life: 1.0
+    });
+  },
+
   updateAndDraw(time) {
     if (!this.ctx) return;
+
+    // انتقال سلس لنسبة الشفافية عند تبديل الوضع
+    const targetStars = (this.mode === 'stars' || this.mode === 'both') ? 1 : 0;
+    const targetRain = (this.mode === 'rain' || this.mode === 'both') ? 1 : 0;
+    this.starsOpacity += (targetStars - this.starsOpacity) * 0.06;
+    this.rainOpacity += (targetRain - this.rainOpacity) * 0.06;
+
     this.ctx.clearRect(0, 0, this.width, this.height);
+
+    if (this.starsOpacity < 0.01 && this.rainOpacity < 0.01) {
+      return;
+    }
 
     const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
 
-    // 0. رسم الهلال الروحاني في سماء الليل (Ethereal Floating Crescent)
-    if (isDark && (this.mode === 'stars' || this.mode === 'both')) {
+    // 0. الهلال المضيء في الوضع الليلي
+    if (isDark && this.starsOpacity > 0.02) {
+      this.ctx.save();
+      this.ctx.globalAlpha = this.starsOpacity;
       this.drawCelestialMoon(time);
+      this.ctx.restore();
     }
 
-    // 1. رسم النجوم (حركة بطيئة وانسيابية مع تلألؤ)
-    if (this.mode === 'stars' || this.mode === 'both') {
-      const starRgb = isDark ? '255, 248, 222' : '205, 160, 45'; // عاجي ذهبي دافئ في الداكن
+    // 1. النجوم والشهب
+    if (this.starsOpacity > 0.02) {
+      const starRgb = isDark ? '255, 248, 222' : '205, 160, 45';
+      this.ctx.save();
+      this.ctx.globalAlpha = this.starsOpacity;
 
       for (let i = 0; i < this.stars.length; i++) {
         const s = this.stars[i];
-        
-        // حركة هبوطية وانزياح طفيف
         s.y += s.speedY;
         s.x += s.speedX;
 
-        // إعادة تدوير النجوم بسلاسة
         if (s.y > this.height + 10) {
           s.y = -10;
           s.x = Math.random() * this.width;
@@ -226,14 +258,12 @@ const Atmosphere = {
         if (s.x > this.width + 10) s.x = -10;
         if (s.x < -10) s.x = this.width + 10;
 
-        // تلألؤ النجوم بالمنحنى الجيبي
         const twinkle = Math.sin(time * 0.0012 * s.twinkleSpeed * 100 + s.twinkleOffset);
         const currentAlpha = Math.max(0.12, Math.min(1.0, s.baseAlpha + twinkle * 0.35));
 
-        // هالة ضوئية للنجوم المضيئة
         if (s.isBright) {
           const glowGrad = this.ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.size * 3.8);
-          glowGrad.addColorStop(0, `rgba(${starRgb}, ${currentAlpha * 0.6})`);
+          glowGrad.addColorStop(0, `rgba(${starRgb}, ${currentAlpha * 0.58})`);
           glowGrad.addColorStop(1, `rgba(${starRgb}, 0)`);
           this.ctx.fillStyle = glowGrad;
           this.ctx.beginPath();
@@ -241,13 +271,11 @@ const Atmosphere = {
           this.ctx.fill();
         }
 
-        // مركز النجم
         this.ctx.beginPath();
         this.ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
         this.ctx.fillStyle = `rgba(${starRgb}, ${currentAlpha})`;
         this.ctx.fill();
 
-        // بريق صليبي خفيف وأنيق عند قمة اللمعان ✨
         if (s.hasCross && currentAlpha > 0.75) {
           const crossLen = s.size * 3.0;
           this.ctx.strokeStyle = `rgba(${starRgb}, ${currentAlpha * 0.45})`;
@@ -260,33 +288,73 @@ const Atmosphere = {
           this.ctx.stroke();
         }
       }
+
+      // شهب سماوية لطيفة متفرقة في الوضع الليلي
+      if (isDark) {
+        if (time > this.nextShootingStarAt && this.shootingStars.length < 2) {
+          this.spawnShootingStar();
+          this.nextShootingStarAt = time + 8000 + Math.random() * 11000;
+        }
+
+        for (let i = this.shootingStars.length - 1; i >= 0; i--) {
+          const sh = this.shootingStars[i];
+          sh.x += sh.vx;
+          sh.y += sh.vy;
+          sh.life -= 0.022;
+          sh.alpha = Math.max(0, sh.life);
+
+          if (sh.life <= 0) {
+            this.shootingStars.splice(i, 1);
+            continue;
+          }
+
+          const mag = Math.hypot(sh.vx, sh.vy) || 1;
+          const tailX = sh.x - (sh.vx / mag) * sh.length;
+          const tailY = sh.y - (sh.vy / mag) * sh.length;
+
+          const grad = this.ctx.createLinearGradient(sh.x, sh.y, tailX, tailY);
+          grad.addColorStop(0, `rgba(255, 248, 222, ${sh.alpha * 0.9})`);
+          grad.addColorStop(0.35, `rgba(229, 185, 69, ${sh.alpha * 0.45})`);
+          grad.addColorStop(1, 'rgba(229, 185, 69, 0)');
+
+          this.ctx.strokeStyle = grad;
+          this.ctx.lineWidth = 1.6;
+          this.ctx.lineCap = 'round';
+          this.ctx.beginPath();
+          this.ctx.moveTo(sh.x, sh.y);
+          this.ctx.lineTo(tailX, tailY);
+          this.ctx.stroke();
+        }
+      }
+
+      this.ctx.restore();
     }
 
-    // 2. رسم المطر (قطرات انسيابية واضحة وسريعة بطبقات عمق)
-    if (this.mode === 'rain' || this.mode === 'both') {
+    // 2. المطر ورذاذ الأسفل
+    if (this.rainOpacity > 0.02) {
       const rainBaseColor = isDark ? '215, 245, 240' : '110, 160, 150';
+      this.ctx.save();
+      this.ctx.globalAlpha = this.rainOpacity;
       this.ctx.lineCap = 'round';
 
       for (let i = 0; i < this.raindrops.length; i++) {
         const r = this.raindrops[i];
-        
         r.y += r.speedY;
         r.x += r.speedY * r.slant;
 
         if (r.y > this.height) {
-          // إضافة رذاذ طفيف عند ملامسة الأسفل
-          if (Math.random() > 0.65 && this.splashes.length < 25) {
+          if (Math.random() > 0.62 && this.splashes.length < 28) {
             this.splashes.push({
               x: r.x,
               y: this.height - 4,
               radius: Math.random() * 2.5 + 1,
-              alpha: r.alpha * 0.65,
+              alpha: r.alpha * 0.7,
               life: 1.0
             });
           }
 
           r.y = -r.length - 10;
-          r.x = Math.random() * (this.width + 120) - 60;
+          r.x = Math.random() * (this.width + 140) - 70;
         }
 
         this.ctx.lineWidth = r.width;
@@ -298,11 +366,10 @@ const Atmosphere = {
         this.ctx.stroke();
       }
 
-      // رسم رذاذ المطر البسيط عند القاع
       for (let i = this.splashes.length - 1; i >= 0; i--) {
         const sp = this.splashes[i];
-        sp.radius += 0.35;
-        sp.life -= 0.1;
+        sp.radius += 0.38;
+        sp.life -= 0.095;
         sp.alpha *= 0.88;
 
         if (sp.life <= 0 || sp.alpha <= 0.02) {
@@ -316,30 +383,27 @@ const Atmosphere = {
         this.ctx.lineWidth = 0.8;
         this.ctx.stroke();
       }
+
+      this.ctx.restore();
     }
   },
 
-  /**
-   * رسم الهلال المضيء في زاوية السماء بهدوء
-   */
   drawCelestialMoon(time) {
     const isMobile = this.width < 768;
     const moonX = isMobile ? this.width - 55 : this.width - 110;
-    const moonY = 85 + Math.sin(time * 0.0007) * 8; // طفو بطيء انسيابي
-    const moonR = isMobile ? 22 : 32;
+    const moonY = 85 + Math.sin(time * 0.0007) * 7;
+    const moonR = isMobile ? 22 : 31;
 
-    // هالة ضوئية دائرية متوهجة حول الهلال
-    const halo = this.ctx.createRadialGradient(moonX, moonY, moonR * 0.5, moonX, moonY, moonR * 2.8);
+    const halo = this.ctx.createRadialGradient(moonX, moonY, moonR * 0.5, moonX, moonY, moonR * 2.9);
     halo.addColorStop(0, 'rgba(235, 195, 85, 0.22)');
     halo.addColorStop(0.5, 'rgba(197, 155, 39, 0.08)');
     halo.addColorStop(1, 'rgba(197, 155, 39, 0)');
 
     this.ctx.fillStyle = halo;
     this.ctx.beginPath();
-    this.ctx.arc(moonX, moonY, moonR * 2.8, 0, Math.PI * 2);
+    this.ctx.arc(moonX, moonY, moonR * 2.9, 0, Math.PI * 2);
     this.ctx.fill();
 
-    // رسم الهلال الأنيق
     this.ctx.save();
     this.ctx.beginPath();
     this.ctx.arc(moonX, moonY, moonR, 0, Math.PI * 2);
@@ -348,7 +412,6 @@ const Atmosphere = {
     this.ctx.shadowBlur = 12;
     this.ctx.fill();
 
-    // اقتطاع ظل الكرة لإنتاج شكل هلال إسلامي جميل
     this.ctx.globalCompositeOperation = 'destination-out';
     this.ctx.beginPath();
     this.ctx.arc(moonX - (moonR * 0.55), moonY - (moonR * 0.25), moonR * 0.92, 0, Math.PI * 2);
@@ -376,8 +439,8 @@ const Atmosphere = {
 
     document.addEventListener('visibilitychange', () => {
       this.isPaused = document.hidden;
-      if (document.hidden && window.Sound && Sound.isRainPlaying) {
-        // خفض الصوت تلقائياً عند تصغير التاب
+      if (window.Sound && typeof Sound.duckAmbient === 'function') {
+        Sound.duckAmbient(document.hidden);
       }
     });
 

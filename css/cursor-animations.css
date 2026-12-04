@@ -1107,12 +1107,12 @@ a, button, [role="button"], input[type="button"], input[type="submit"], select, 
 /* كروت الإحصائيات الذكية لدورات التسبيح */
 .tasbeeh-stats-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 16px;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
   margin-top: 24px;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 520px) {
   .tasbeeh-stats-grid {
     grid-template-columns: 1fr;
   }
